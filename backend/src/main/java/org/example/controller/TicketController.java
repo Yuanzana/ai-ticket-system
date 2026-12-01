@@ -97,7 +97,8 @@ public class TicketController {
     }
 
     @PutMapping("/{id}")
-    public Result<TicketResponse> update(@PathVariable Long id, @RequestBody TicketUpdateRequest req) {
+    public Result<TicketResponse> update(@PathVariable Long id,
+                                        @RequestBody @Valid TicketUpdateRequest req) {
         return Result.success(ticketService.update(id, req));
     }
 }

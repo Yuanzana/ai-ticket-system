@@ -1,6 +1,7 @@
 package org.example.common;
 
 import cn.dev33.satoken.exception.NotLoginException;
+import cn.dev33.satoken.stp.StpUtil;
 import cn.dev33.satoken.exception.NotPermissionException;
 import cn.dev33.satoken.exception.NotRoleException;
 import org.slf4j.Logger;
@@ -30,11 +31,18 @@ public class GlobalExceptionHandler {
         return Result.error(401, "未登录或令牌无效");
     }
 
-    /** 角色 / 权限不足 → 403 */
+    /**
+     * 角色 / 权限不足 → 403。
+     * 但 sa-token 的方法级注解先于 SaRouter 的登录校验执行：未登录用户访问
+     * @SaCheckRole 接口时抛的是 NotRoleException。此时应按「未登录」返回 401，
+     * 否则前端只会提示「无权限」，不会清令牌回登录页。
+     */
     @ExceptionHandler({NotRoleException.class, NotPermissionException.class})
-    @ResponseStatus(HttpStatus.FORBIDDEN)
-    public Result<Void> handleForbidden(Exception e) {
-        return Result.error(403, "无权限执行该操作");
+    public ResponseEntity<Result<Void>> handleForbidden(Exception e) {
+        if (!StpUtil.isLogin()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Result.error(401, "未登录或令牌无效"));
+        }
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Result.error(403, "无权限执行该操作"));
     }
 
     /** 参数校验失败（@Valid 触发）→ 400 + 具体字段提示 */

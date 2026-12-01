@@ -22,8 +22,9 @@ export function getTicket(id) {
 
 // AI 分析进度轮询 —— 轻量端点，只返回 { id, aiStatus, aiError }
 // 到达终态（DONE/FAILED/SKIPPED）后再调 getTicket 刷新完整内容
+// 轮询是后台行为：失败不应每 2 秒弹一次全局错误（silent），由详情页自己决定是否提示
 export function getAiStatus(id) {
-    return request.get(`/ticket/${id}/ai-status`)
+    return request.get(`/ticket/${id}/ai-status`, { silent: true })
 }
 
 // 更新状态 / 处理结果 / 指派 / 故障类型

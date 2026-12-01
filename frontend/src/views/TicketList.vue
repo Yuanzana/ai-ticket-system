@@ -194,13 +194,12 @@ const load = async () => {
   }
 }
 
-// 查询 / 切换每页条数：回到第 1 页（改页码会触发 current-change 自动加载）
+// 查询 / 切换每页条数：先回到第 1 页再显式加载。
+// 注意不能指望改 page 触发 @current-change —— 程序化赋值不会触发该事件（只有 setter 才会），
+// 于是「停在第 3 页点查询」时列表不刷新。
 const onSearch = () => {
-  if (page.value !== 1) {
-    page.value = 1
-  } else {
-    load()
-  }
+  page.value = 1
+  load()
 }
 
 const onReset = () => {

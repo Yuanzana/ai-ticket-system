@@ -35,7 +35,8 @@ async def chat(req: ChatRequest):
     # 身份（ID / 角色）一律由令牌向后端确认，绝不采信请求体自报——
     # 否则绕过后端直接打 /agent/chat 就能自称 admin，进而拿到只读 SQL 这类高权限工具
     identity = fetch_identity(req.userToken)
-    user_id = identity.get("id") if identity else None
+    # 后端 /user/me 返回的是 LoginResponse：{userId, username, realName, role}
+    user_id = identity.get("userId") if identity else None
     if user_id is None:
         raise HTTPException(status_code=401, detail="用户令牌无效或已过期")
     user_role = str(identity.get("role") or "")

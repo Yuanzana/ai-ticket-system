@@ -1,5 +1,7 @@
 package org.example.dto;
 
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -8,16 +10,19 @@ import lombok.Data;
 @Data
 public class TicketUpdateRequest {
 
-    /** 状态：PENDING/PROCESSING/RESOLVED/CLOSED */
+    /** 状态：PENDING/PROCESSING/RESOLVED/CLOSED（非法值直接 400，不再靠 service 里再判一次） */
+    @Pattern(regexp = "|PENDING|PROCESSING|RESOLVED|CLOSED", message = "非法工单状态")
     private String status;
 
     /** 处理人 ID */
     private Long assigneeId;
 
     /** 故障类型 */
+    @Pattern(regexp = "|network|hardware|software|account|other", message = "非法故障类型")
     private String faultType;
 
-    /** 处理结果（管理员结单时填写） */
+    /** 处理结果（管理员结单时填写）；限长 500，与落库列宽一致，避免超长直接 500 */
+    @Size(max = 500, message = "处理结果不能超过 500 字")
     private String resolution;
 
     /**

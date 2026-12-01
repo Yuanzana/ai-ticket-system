@@ -21,7 +21,9 @@ class AnalyzeRequest(BaseModel):
     ticketId: Optional[int] = Field(None, description="后端落库后的工单 ID")
     title: str = Field(..., description="工单标题")
     description: str = Field(..., description="故障描述")
-    fault_type: Optional[str] = Field(None, description="用户自选故障类型（可选，仅兜底用）")
+    # 后端 AgentClient 发的是驼峰 faultType；不加 alias 会被 pydantic 静默丢弃，
+    # 同步链路因此永远拿不到用户自选的故障类型
+    fault_type: Optional[str] = Field(None, alias="faultType", description="用户自选故障类型（可选，仅兜底用）")
 
 
 class AnalyzeResponse(BaseModel):

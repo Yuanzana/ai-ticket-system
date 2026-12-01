@@ -183,6 +183,15 @@
         </aside>
       </div>
     </template>
+
+    <!-- 加载失败（不存在 / 无权访问 / 网络异常）：给出可操作的重试入口，不留白屏 -->
+    <template v-else-if="errorMsg">
+      <div class="panel error-state">
+        <div class="error-state__title">工单加载失败</div>
+        <p class="error-state__desc">{{ errorMsg }}</p>
+        <el-button type="primary" @click="load">重新加载</el-button>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -204,6 +213,8 @@ const props = defineProps({ id: [String, Number] })
 const loading = ref(false)
 const ticket = ref(null)
 const resolution = ref('')
+// 加载失败原因：用于渲染错误态（403 无权限 / 404 不存在 / 网络异常）
+const errorMsg = ref('')
 
 // 是否管理员 —— 读 localStorage 角色（仅控制 UI 显隐，真正鉴权在后端）
 const isAdmin = computed(() => {
@@ -283,7 +294,10 @@ const similarKnowledge = computed(() => {
 })
 
 // AI 分析轮询定时器
+// alive：组件卸载后不再续期定时器（原来卸载只清一次 timer，正在飞行中的请求回来后又续了一个）
 let pollTimer = null
+let alive = true
+let pollFailures = 0
 const stopPoll = () => {
   if (pollTimer) {
     clearTimeout(pollTimer)
@@ -294,10 +308,12 @@ const stopPoll = () => {
 // 异步模式下轮询分析进度（轻量端点，只拿 {id, aiStatus, aiError}），
 // 到达终态后再拉一次完整详情，避免每 2 秒传输整单数据
 const pollAi = async () => {
-  if (!ticket.value) return
+  if (!alive || !ticket.value) return
   if (!['QUEUED', 'RUNNING'].includes(ticket.value.aiStatus)) return
   try {
     const latest = await getAiStatus(ticket.value.id)
+    if (!alive) return
+    pollFailures = 0
     if (['DONE', 'FAILED', 'SKIPPED'].includes(latest.aiStatus)) {
       ticket.value = { ...ticket.value, aiStatus: latest.aiStatus, aiError: latest.aiError }
       await load({ keepPolling: false })
@@ -306,6 +322,8 @@ const pollAi = async () => {
     ticket.value = { ...ticket.value, aiStatus: latest.aiStatus }
     pollTimer = setTimeout(pollAi, 2000)
   } catch (e) {
+    // 轮询失败不再是「每 3 秒弹一次错」：连续失败 5 次就停，交给用户手动刷新
+    if (!alive || ++pollFailures >= 5) return
     pollTimer = setTimeout(pollAi, 3000)
   }
 }
@@ -313,13 +331,17 @@ const pollAi = async () => {
 // 加载详情
 const load = async ({ keepPolling = true } = {}) => {
   loading.value = true
+  errorMsg.value = ''
   stopPoll()
+  pollFailures = 0
   try {
     ticket.value = await getTicket(route.params.id)
     resolution.value = ticket.value.resolution || ''
     if (keepPolling) pollAi()
   } catch (e) {
-    // 错误提示由拦截器统一处理
+    // 保留原因用于错误态；具体提示仍由拦截器弹出
+    ticket.value = null
+    errorMsg.value = e?.response?.data?.msg || e?.message || '请稍后重试'
   } finally {
     loading.value = false
   }
@@ -330,7 +352,10 @@ watch(() => route.params.id, (v) => {
   if (v) load()
 }, { immediate: true })
 
-onBeforeUnmount(stopPoll)
+onBeforeUnmount(() => {
+  alive = false
+  stopPoll()
+})
 
 // 保存 —— 按变更字段分别提交（真正的增量更新），带上读取时的版本号：
 // 若期间被他人修改，后端返回 409，提示刷新而不是静默覆盖
@@ -343,8 +368,13 @@ const savePatch = async (patch, successTip = '已保存') => {
     }
     ElMessage.success(successTip)
   } catch (e) {
-    if (e.response?.status === 409) {
-      ElMessage.warning('工单已被他人修改，正在刷新最新内容')
+    const status = e.response?.status
+    if (status === 409) {
+      // 409 有两种原因：版本冲突、状态机不允许的流转。后端 msg 已写明，直接透出；
+      // 刷新是为了把下拉框/输入框拉回数据库真实状态，避免界面停在「以为改了」的值上
+      ElMessage.warning(e.response?.data?.msg || '工单状态已变化，正在刷新最新内容')
+      load()
+    } else if (status === 400) {
       load()
     }
     // 其他错误（含 403 无权限）提示由拦截器统一处理
@@ -385,6 +415,24 @@ const onRetryAi = async () => {
 </script>
 
 <style scoped>
+.error-state {
+  padding: var(--spacing-3xl) var(--spacing-xl);
+  text-align: center;
+}
+
+.error-state__title {
+  margin-bottom: var(--spacing-sm);
+  font-size: var(--text-subtitle);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.error-state__desc {
+  margin: 0 0 var(--spacing-lg);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
 .detail-head__crumb {
   display: flex;
   align-items: center;

@@ -41,8 +41,9 @@ docker compose up -d
 cd frontend; npm run build; cd ..
 
 # 3. 后端（新终端）—— 首次启动 Flyway 自动建表/补索引/种子账号
+#    密钥占位符没有默认值，本机开发必须启用 dev profile（开发值在 application-dev.yml）
 cd backend
-mvn spring-boot:run
+mvn spring-boot:run -Dspring-boot.run.profiles=dev
 
 # 4. Agent API（新终端）
 cd agent
@@ -68,11 +69,11 @@ npm run dev
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
-| `DB_PASSWORD` | MySQL 密码 | 开发库密码 |
+| `DB_PASSWORD` | MySQL 密码 | **无默认值**：缺失即启动失败；本机开发用 `dev` profile |
 | `REDIS_HOST` / `REDIS_PORT` | Redis 地址 | 127.0.0.1 / 6380 |
 | `REDIS_PASSWORD` | 共享 Redis 口令（6380 监听 0.0.0.0，无口令等于把任务队列与令牌黑名单交给局域网）；**后端、compose、`agent/.env` 三处必须一致** | 开发值 |
-| `JWT_SECRET` | Sa-Token JWT 签名密钥（仅后端使用） | 开发值 |
-| `INTERNAL_TOKEN` | 后端 ↔ Agent 服务间鉴权（两端必须一致） | 开发值 |
+| `JWT_SECRET` | Sa-Token JWT 签名密钥（仅后端使用） | **无默认值**：生产必须注入 |
+| `INTERNAL_TOKEN` | 后端 ↔ Agent 服务间鉴权（两端必须一致） | **无默认值**：生产必须注入 |
 | `AGENT_BASE_URL` | 后端访问 Agent 的地址 | http://localhost:8000 |
 | `MAPPER_LOG_LEVEL` | MyBatis SQL 日志级别 | info |
 | `AGENT_REDIS_PASSWORD` | Agent 独占 Redis 密码（compose 与 `agent/.env` 的 `AGENT_REDIS_URL` 同源） | 开发值 |
@@ -86,6 +87,8 @@ Agent 侧完整变量见 `agent/.env.example`（复制为 `.env`）。生成新�
 
 ## 部署到新机器
 
+0. **准备密钥**（生产必做，缺一不可）：设置 `DB_PASSWORD` `JWT_SECRET` `INTERNAL_TOKEN` `REDIS_PASSWORD`；
+   两端口令必须一致（后端 `application.yml` ↔ `agent/.env`），生成方式见下方「生成新密钥」
 1. 安装 Docker Desktop、JDK 17+、Maven、Node 18+、MySQL 8、Python 3.11+
 2. MySQL 执行 `db\ticket_agent_init.sql`（建库 + 种子账号）；表结构与索引随后由 Flyway 在后端首次启动时幂等补齐
 3. 复制 `agent\.env.example` 为 `agent\.env`，填入 LLM Key；设置 `INTERNAL_TOKEN` / `JWT_SECRET` 环境变量（两端一致）
@@ -123,7 +126,9 @@ Agent 侧完整变量见 `agent/.env.example`（复制为 `.env`）。生成新�
 
 ## 注意
 
-- `agent\.env` 含 DeepSeek API Key 与内部令牌，`.gitignore` 已排除，请勿外传。
+- `agent\.env` 含 DeepSeek API Key 与内部令牌，`.gitignore` 已排除，请勿外传；交付包里不要带 `.env`。
+- **profile 约定**：`application.yml` 的密钥占位符没有默认值，缺环境变量即启动失败；
+  本机开发/本地验收用 `--spring.profiles.active=dev`（值在 `application-dev.yml`），生产禁止启用 dev。
 - Agent API 与 Worker 启动后会在后台预热嵌入模型（约 10–12 秒）。
 - 若 6379 被旧版 Redis 占用，后端与 Agent 必须使用 6380（已固化在配置默认值中）。
 - 共享 Redis 从「无密码」升级为 requirepass 后，第一次必须 `docker compose up -d redis redis-exporter` 重建容器，

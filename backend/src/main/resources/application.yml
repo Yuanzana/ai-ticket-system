@@ -82,6 +82,8 @@ logging:
 management:
   server:
     port: 8081
+    # 只绑回环：/actuator/health 会带组件明细，绝不能暴露到局域网（Nginx 不代理 8081，这里再加一道）
+    address: 127.0.0.1
   endpoints:
     web:
       exposure:

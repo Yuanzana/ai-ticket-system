@@ -40,7 +40,8 @@ jobs:
       - name: 单元测试（只装测试所需依赖）
         working-directory: agent
         run: |
-          python -m pip install -q pytest prometheus-client "starlette<0.39" pydantic-settings
+          # 测试链路会 import redis / pymysql / langchain_core（模块级依赖），装少了必然 collection error
+          python -m pip install -q pytest prometheus-client pydantic-settings redis pymysql requests langchain-core
           python -m pytest tests -q
 
   frontend:

@@ -419,19 +419,17 @@ const formatJson = (v) => {
   return s
 }
 
-// 前端去重 —— 同一个工具的多次调用（重试/失败）只展示最后一次
-// 返回原对象而不是拷贝：确认按钮的状态（confirmed 等）要写回消息对象，跨渲染保留
+// 前端去重 —— 同一个只读工具的多次调用（重试/失败）只展示最后一次；
+// 但「待确认写操作」必须逐条保留：同一轮里改两次状态是两张独立的确认卡，
+// 按工具名去重会把前一张静默吞掉，用户永远看不到它、也执行不了。
+// 返回原对象而不是拷贝：确认按钮的状态（confirmed 等）要写回消息对象，跨渲染保留。
 const dedupeToolCalls = (calls) => {
   if (!calls || !calls.length) return []
-  const byTool = {}
-  for (const tc of calls) byTool[tc.tool] = tc
-  const result = []
-  for (const tool of Object.keys(byTool)) {
-    const allOfTool = calls.filter(t => t.tool === tool)
-    const successes = allOfTool.filter(t => t.success === true)
-    result.push(successes.length ? successes[successes.length - 1] : allOfTool[allOfTool.length - 1])
-  }
-  return result
+  const lastIndex = new Map()
+  calls.forEach((tc, i) => {
+    if (!tc.needs_confirm) lastIndex.set(tc.tool, i)
+  })
+  return calls.filter((tc, i) => tc.needs_confirm || lastIndex.get(tc.tool) === i)
 }
 
 // 兼容后端驼峰/下划线两种字段命名（toolCalls / tool_calls）
