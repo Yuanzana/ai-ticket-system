@@ -1,0 +1,95 @@
+# ============================================================
+# 智能工单 · 可观测性栈（Prometheus + Grafana + redis-exporter）
+#
+# 启动：docker compose -f deploy/observability/docker-compose.yml up -d
+# 访问：Grafana   http://localhost:3000   （默认账号 admin / admin，首次登录后请修改）
+#       Prometheus http://localhost:9090
+#
+# 抓取目标全部通过 host.docker.internal 指向宿主机进程（后端 8081 / Agent 8000 / Worker 8001 / Redis 6380），
+# 因此业务进程仍按 README 的方式在本机直接运行，不需要容器化。
+# BIND_ADDR 默认 127.0.0.1：监控端口不暴露到局域网；需要远程看板时改为 0.0.0.0。
+# ============================================================
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: ticket-prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ticket-prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=4GB
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: ticket-grafana
+    depends_on:
+      - prometheus
+    environment:
+      # 首次启动的管理员密码；生产请通过环境变量覆盖
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
+      # 关闭匿名访问与注册，避免看板裸奔
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # 路径前缀留空，默认 http://localhost:3000
+      GF_SERVER_ROOT_URL: "${GRAFANA_ROOT_URL:-http://localhost:3000}"
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ticket-grafana-data:/var/lib/grafana
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0
+    container_name: ticket-redis-exporter
+    environment:
+      # Redis 容器把 6379 映射到宿主机 6380，exporter 走宿主机端口即可跨 compose 项目访问
+      REDIS_ADDR: "redis://host.docker.internal:6380"
+      # 共享实例已启用 requirepass，密码与 deploy/redis/docker-compose.yml 同源
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
+      REDIS_EXPORTER_CHECK_SINGLE_KEY_DB: "false"
+    ports:
+      - "127.0.0.1:9121:9121"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  agent-redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0
+    container_name: ticket-agent-redis-exporter
+    environment:
+      # Agent 独占实例（带密码），密码与 deploy/redis/docker-compose.yml 同源
+      REDIS_ADDR: "redis://host.docker.internal:6381"
+      REDIS_PASSWORD: "${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}"
+      REDIS_EXPORTER_CHECK_SINGLE_KEY_DB: "false"
+    ports:
+      - "127.0.0.1:9122:9121"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  ticket-prometheus-data:
+  ticket-grafana-data:

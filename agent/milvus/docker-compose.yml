@@ -1,0 +1,33 @@
+# ============================================================
+# Milvus Standalone（内嵌 etcd + 本地存储，单容器方案）
+# 启动：在本目录执行  docker compose up -d
+# 停止：docker compose down   （数据保留在 ./volumes/milvus）
+# 端口：19530 = SDK 连接端口（.env MILVUS_URI）；9091 = 健康检查
+# ============================================================
+services:
+  standalone:
+    container_name: milvus-standalone
+    image: milvusdb/milvus:v2.6.0
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      # 注意：必须大写 STANDALONE（源码 metricsinfo.StandaloneDeployMode 严格匹配）
+      DEPLOY_MODE: STANDALONE
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+    volumes:
+      - ./volumes/milvus:/var/lib/milvus
+      - ./embedEtcd.yaml:/milvus/configs/embedEtcd.yaml
+      - ./user.yaml:/milvus/configs/user.yaml
+    ports:
+      - "19530:19530"
+      - "9091:9091"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3

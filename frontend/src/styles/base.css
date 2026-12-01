@@ -1,0 +1,351 @@
+/* ==========================================================================
+   base.css —— 企业后台基础样式层
+
+   职责：
+   1. 页面基线（字号 / 颜色 / 背景）
+   2. 可复用的版式构件：page-head / panel / toolbar / section-title / kv / status-tag
+   3. Element Plus 组件的统一微调（表格行高、按钮高度、输入框圆角）
+
+   约定：覆盖 Element 组件时一律加上本项目自己的容器类前缀（如 .ticket-table .el-table__cell），
+   靠选择器权重取胜，避免与按需引入的组件样式打架（加载顺序不可控）。
+   ========================================================================== */
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  color: var(--text-primary);
+  background: var(--bg-layout);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ---------- 版式：页面骨架 ---------- */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  min-width: 0;
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-lg);
+}
+
+.page-head__title {
+  margin: 0;
+  font-size: var(--text-title);
+  line-height: var(--leading-title);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.page-head__desc {
+  margin: var(--spacing-xs) 0 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-body);
+  color: var(--text-secondary);
+}
+
+.page-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  flex-shrink: 0;
+}
+
+/* ---------- 版式：卡片 / 面板 ---------- */
+.panel {
+  padding: var(--spacing-xl);
+  background: var(--bg-container);
+  border: 1px solid var(--border-split);
+  border-radius: var(--radius-card);
+}
+
+.panel--tight {
+  padding: var(--spacing-lg) var(--spacing-xl);
+}
+
+.panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-lg);
+}
+
+.panel__title {
+  margin: 0;
+  font-size: var(--text-subtitle);
+  font-weight: 500;
+  line-height: var(--leading-body);
+  color: var(--text-primary);
+}
+
+.panel__desc {
+  margin: var(--spacing-xs) 0 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+/* 区块小标题：3px 主色竖条 + 16px/500 */
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0 0 var(--spacing-md);
+  font-size: var(--text-subtitle);
+  font-weight: 500;
+  line-height: var(--leading-body);
+  color: var(--text-primary);
+}
+
+.section-title::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+}
+
+/* ---------- 版式：筛选区 ---------- */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-lg);
+  flex-wrap: wrap;
+}
+
+/* 窄屏换行后操作组仍贴右，不跟随左侧筛选项 */
+.toolbar__actions {
+  margin-left: auto;
+}
+
+.toolbar .el-form-item {
+  margin-bottom: 0;
+  margin-right: var(--spacing-md);
+}
+
+.toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+/* ---------- 版式：标签值对 ---------- */
+.kv-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.kv {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) 0;
+  font-size: var(--text-body);
+}
+
+.kv + .kv {
+  border-top: 1px solid var(--border-split);
+}
+
+.kv__label {
+  width: 84px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.kv__value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+/* ---------- 工具类 ---------- */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.text-secondary {
+  color: var(--text-secondary);
+}
+
+.text-caption {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 状态标签（规范第 9 节：浅底 + 深字 + 同色点） ---------- */
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.status-tag::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.status-tag--success {
+  color: var(--color-success-text);
+  background: var(--color-success-bg);
+}
+
+.status-tag--info {
+  color: var(--color-info-text);
+  background: var(--color-info-bg);
+}
+
+.status-tag--warning {
+  color: var(--color-warning-text);
+  background: var(--color-warning-bg);
+}
+
+.status-tag--error {
+  color: var(--color-error-text);
+  background: var(--color-error-bg);
+}
+
+.status-tag--default {
+  color: var(--color-neutral-text);
+  background: var(--color-neutral-bg);
+}
+
+/* 分类标签：中性、无圆点，用于「故障类型」这类非状态枚举，避免与状态色混淆 */
+.kind-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  background: var(--color-neutral-bg);
+  white-space: nowrap;
+}
+
+/* ---------- Element Plus 微调 ---------- */
+.el-button {
+  --el-button-size: 32px;
+  height: 32px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-body);
+  font-weight: 400;
+}
+
+.el-button.is-link {
+  height: auto;
+  padding: 0;
+}
+
+.el-button--small {
+  height: 28px;
+  font-size: var(--text-caption);
+}
+
+.el-input,
+.el-select,
+.el-input-number {
+  --el-input-height: 32px;
+}
+
+.el-input__wrapper,
+.el-select__wrapper {
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--border-base) inset;
+}
+
+.el-textarea__inner {
+  border-radius: var(--radius-md);
+  line-height: var(--leading-body);
+}
+
+.el-form-item__label {
+  font-size: var(--text-body);
+  color: var(--text-secondary);
+}
+
+.el-menu {
+  border-right: none;
+}
+
+/* 表格：表头 46px 浅灰底、行高 54、数字列等宽（规范第 7 节） */
+.el-table {
+  --el-table-header-text-color: var(--text-primary);
+  font-size: var(--text-body);
+}
+
+/* 横向内边距只由 Element 的 .cell 提供（12px），td/th 不再叠加，
+   否则每列两侧会吃掉 24px，窄列（状态 / 操作）会被压出省略号 */
+.el-table th.el-table__cell {
+  height: 46px;
+  padding: 0;
+  background: var(--bg-header);
+  font-weight: 500;
+}
+
+.el-table td.el-table__cell {
+  padding: 12px 0;
+}
+
+.el-table .cell {
+  line-height: 1.5;
+}
+
+/* 分页：右下角 + 总数文案 */
+.table-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-md);
+  padding-top: var(--spacing-lg);
+}
+
+.table-footer__total {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+/* 空态占位 */
+.empty-state {
+  padding: var(--spacing-3xl) 0;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: var(--text-body);
+}
+
+.empty-state__title {
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  margin-bottom: var(--spacing-xs);
+}

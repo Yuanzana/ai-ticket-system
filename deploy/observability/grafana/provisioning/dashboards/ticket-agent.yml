@@ -1,0 +1,12 @@
+# Grafana 仪表盘自动装配：加载 /var/lib/grafana/dashboards 下的 JSON
+apiVersion: 1
+providers:
+  - name: ticket-agent
+    orgId: 1
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

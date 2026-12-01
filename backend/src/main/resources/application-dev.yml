@@ -1,0 +1,23 @@
+# ============================================================
+# 本机开发 / 本地验收专用配置
+#
+# application.yml 里的密钥占位符（DB_PASSWORD / REDIS_PASSWORD / INTERNAL_TOKEN / JWT_SECRET）
+# 故意没有默认值：缺失就启动失败，杜绝「仓库默认值被当成生产值」。
+# 本文件只是把这四个值显式放回 dev 环境，启用方式：
+#   mvn spring-boot:run -Dspring-boot.run.profiles=dev
+#   java -jar target/ticket-backend-1.0.0.jar --spring.profiles.active=dev
+#
+# 生产环境禁止启用 dev profile；SecretGuard 在非 dev profile 下发现这些值会直接拒绝启动。
+# ============================================================
+spring:
+  datasource:
+    password: ${DB_PASSWORD:change-me}
+  data:
+    redis:
+      password: ${REDIS_PASSWORD:REDACTED-ROTATED-SECRET}
+
+app:
+  internal-token: ${INTERNAL_TOKEN:REDACTED-ROTATED-SECRET}
+
+sa-token:
+  jwt-secret-key: ${JWT_SECRET:REDACTED-ROTATED-SECRET}

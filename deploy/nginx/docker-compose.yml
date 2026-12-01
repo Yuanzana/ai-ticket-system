@@ -1,0 +1,28 @@
+# ============================================================
+# 智能工单 · Nginx（前端静态托管 + /api 反代）
+#
+# 启动前先构建前端：cd frontend && npm run build   （产物在 frontend/dist）
+# 启动：docker compose -f deploy/nginx/docker-compose.yml up -d
+# 访问：http://localhost/        （后端需在本机 8080 运行）
+# 停止：docker compose -f deploy/nginx/docker-compose.yml down
+# ============================================================
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ticket-nginx
+    ports:
+      - "80:80"
+    volumes:
+      # 只读挂载构建产物；目录不存在时 compose 会自动创建空目录，请先 npm run build
+      - ../../frontend/dist:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    # 容器内 host.docker.internal 指向宿主机，用于反代本机 8080 的后端
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      # 用 127.0.0.1 而不是 localhost：alpine 里 localhost 先解析到 ::1，而 nginx 只监听 IPv4
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped

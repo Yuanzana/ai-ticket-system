@@ -1,0 +1,22 @@
+# ============================================================
+# 智能工单 · 基础设施总编排（Compose include）
+#
+# 一条命令拉起全部容器：Redis / Milvus / Nginx / Prometheus / Grafana / redis-exporter
+#   docker compose up -d
+# 只拉某一项：
+#   docker compose up -d nginx        （服务名见各子文件）
+# 停止全部（数据保留在命名卷与 agent/milvus/volumes）：
+#   docker compose down
+#
+# 业务进程（SpringBoot 8080 / FastAPI 8000 / Worker 8001 / 前端构建）仍在本机直接运行，
+# 容器通过 host.docker.internal 访问宿主机端口，详见 README.md「启动顺序」。
+# 可选环境变量（放在本目录 .env 或 shell）：BIND_ADDR（监控端口绑定地址，默认 127.0.0.1）、
+#   GRAFANA_ADMIN_PASSWORD（默认 admin）
+# ============================================================
+name: ticket-agent
+
+include:
+  - deploy/redis/docker-compose.yml
+  - agent/milvus/docker-compose.yml
+  - deploy/nginx/docker-compose.yml
+  - deploy/observability/docker-compose.yml

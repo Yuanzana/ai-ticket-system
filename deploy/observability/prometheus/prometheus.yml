@@ -1,0 +1,52 @@
+# ============================================================
+# Prometheus 抓取配置 —— 智能工单
+# 全部目标在宿主机（host.docker.internal），与 deploy/observability/docker-compose.yml 配套
+# ============================================================
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+scrape_configs:
+  # Prometheus 自身
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # SpringBoot 管理端口（management.server.port=8081，仅暴露 health/info/metrics/prometheus）
+  - job_name: ticket-backend
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+        labels:
+          service: backend
+
+  # FastAPI Agent（prometheus-fastapi-instrumentator 暴露 /metrics）
+  - job_name: ticket-agent
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+        labels:
+          service: agent
+
+  # AI 分析 Worker（prometheus_client.start_http_server(8001)）
+  - job_name: ticket-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8001"]
+        labels:
+          service: worker
+
+  # Redis 指标（经 redis-exporter）：共享实例 6380
+  - job_name: ticket-redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+        labels:
+          service: redis
+
+  # Agent 独占 Redis（6381，对话记忆 / 结果缓存）
+  - job_name: ticket-agent-redis
+    static_configs:
+      - targets: ["agent-redis-exporter:9121"]
+        labels:
+          service: agent-redis

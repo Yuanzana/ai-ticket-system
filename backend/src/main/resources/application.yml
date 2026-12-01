@@ -1,0 +1,150 @@
+# ============================================================
+# IT运维工单智能Agent系统 —— 业务后端配置
+# ============================================================
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/ticket_agent?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    # 无默认值：缺失即启动失败，避免「仓库默认值被当成生产口令」。
+    # 本机开发请启用 dev profile（application-dev.yml 里有开发值），生产用环境变量注入。
+    password: ${DB_PASSWORD}
+    hikari:
+      pool-name: TicketHikariPool
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 3000
+      validation-timeout: 3000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  # Redis：缓存、令牌黑名单、分布式锁、限流、AI 分析任务 Stream
+  data:
+    redis:
+      # 本机 6379 被 Redis 3.2 占用（不支持 Stream），项目专用实例在 6380
+      # 启动：docker compose -f deploy/redis/docker-compose.yml up -d
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6380}
+      # 共享实例已启用 requirepass：6380 监听 0.0.0.0，无密码时局域网可伪造/清除任务 Stream 与令牌黑名单
+      # 无默认值，缺失即启动失败；本机开发值见 application-dev.yml
+      password: ${REDIS_PASSWORD}
+      database: 0
+      timeout: 2s
+      connect-timeout: 2s
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+  # Flyway：版本化迁移。已有库首次启动自动 baseline（版本 0），再按序执行 V1/V2/V3
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: 0
+
+# ------------------------------------------------------------
+# MyBatis-Plus
+# ------------------------------------------------------------
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-aliases-package: org.example.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+  global-config:
+    db-config:
+      id-type: auto
+
+# 日志：控制台 + 滚动文件（logs/ticket-backend.log），每行带 traceId（MDC）
+# 开发期想看 SQL：环境变量 MAPPER_LOG_LEVEL=debug
+logging:
+  file:
+    name: logs/ticket-backend.log
+  logback:
+    rollingpolicy:
+      max-file-size: 50MB
+      max-history: 14
+      total-size-cap: 1GB
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%15.15t] [%X{traceId:-}] %40.40logger{39} : %m%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%15.15t] [%X{traceId:-}] %40.40logger{39} : %m%n"
+  level:
+    org.example.mapper: ${MAPPER_LOG_LEVEL:info}
+
+# ------------------------------------------------------------
+# Actuator / 指标：独立管理端口 8081，不经 Nginx 对外暴露；/actuator/prometheus 供 Prometheus 抓取
+# ------------------------------------------------------------
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: ticket-backend
+    distribution:
+      percentiles-histogram:
+        # 开启直方图后 Prometheus 端才有 http_server_requests_seconds_bucket，
+        # Grafana 的 P50/P95/P99 面板依赖 histogram_quantile 计算（默认 Timer 只导出 count/sum/max）
+        http.server.requests: true
+
+# ------------------------------------------------------------
+# 应用级开关（全部支持配置回滚）
+# ------------------------------------------------------------
+app:
+  # 服务间内部令牌：后端→Agent 请求头 X-Internal-Token，Agent Worker→后端 /internal/** 同一头
+  # 两端必须一致；部署时通过环境变量 INTERNAL_TOKEN 注入
+  internal-token: ${INTERNAL_TOKEN}
+  redis:
+    # 关闭后缓存/限流/锁/队列全部降级：功能可用，性能与主动失效能力下降
+    enabled: true
+  auth:
+    # 单端登录：同一账号仅最后一次登录有效（默认关闭，避免误踢）
+    single-login: false
+    # 数据可见范围：own=员工仅本人；all=全员可见（回滚开关）
+    data-scope: own
+  analyze:
+    # true=提交后立即返回，由 Agent Worker 消费 Redis Stream 异步分析
+    # false=回退到旧的同步分析链路（保留一个版本周期用于回归）
+    async-enabled: true
+    # 排队（QUEUED）超过该时长未被消费（秒），由补偿任务重新投递
+    stuck-seconds: 120
+    # 分析中（RUNNING）超过该时长未完成（秒）视为 Worker 失联，由补偿任务重新投递
+    # 需大于单次分析最坏耗时（LLM 25s × 2 次尝试 + 检索）
+    running-stuck-seconds: 300
+    max-attempt: 3
+  vectorize:
+    # 知识向量化补偿任务开关
+    enabled: true
+    poll-interval-ms: 5000
+    # 首次执行延迟：等待 Flyway 完成迁移
+    initial-delay-ms: 15000
+    retry-max: 5
+
+# ------------------------------------------------------------
+# Sa-Token（JWT 无状态模式 + Redis 黑名单）
+# ------------------------------------------------------------
+sa-token:
+  token-name: Authorization
+  token-prefix: Bearer
+  timeout: 604800
+  is-concurrent: true
+  # HS256 签名密钥（64 位随机十六进制）；部署时通过环境变量 JWT_SECRET 注入，
+  # 必须与 agent/.env 的 JWT_SECRET 完全一致
+  jwt-secret-key: ${JWT_SECRET}
+
+# ------------------------------------------------------------
+# Agent(FastAPI) 服务地址：独立服务，未启动时后端自动降级
+# ------------------------------------------------------------
+agent:
+  base-url: ${AGENT_BASE_URL:http://localhost:8000}

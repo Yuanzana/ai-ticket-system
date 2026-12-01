@@ -1,0 +1,81 @@
+# ============================================================
+# 项目 Redis（两个实例）
+#
+# 1) redis         :6380  与后端共享 —— 后端缓存 / 令牌黑名单 / 限流 / 锁 / 幂等键 / AI 任务 Stream
+#                           淘汰策略 volatile-lru：只淘汰带 TTL 的缓存键，无 TTL 的 Stream 与黑名单不会被淘汰
+# 2) agent-redis   :6381  Agent 独占 —— 对话记忆 / 分析结果缓存 / RAG 缓存
+#                           淘汰策略 noeviction：记忆与结果不允许被静默淘汰，靠 TTL 自然过期；内存满时写入报错（可观测）
+#                           带 requirepass，密码来自 AGENT_REDIS_PASSWORD（默认值仅用于开发）
+#                           后端不连这个实例；Agent 通过 .env 的 AGENT_REDIS_URL 连接
+#
+# 为什么 6380 而不是 6379：本机 6379 已被一个 Redis 3.2（不支持 XADD/Stream）占用。
+#
+# 启动：docker compose up -d（根目录一键）或 docker compose -f deploy/redis/docker-compose.yml up -d
+# 停止：docker compose down   （数据保留在命名卷 ticket-redis-data / ticket-agent-redis-data，需 down -v 才删除）
+# ============================================================
+services:
+  redis:
+    image: redis:7.2
+    container_name: ticket-redis
+    environment:
+      # 访问密码：6380 是宿主机端口映射（监听 0.0.0.0），无密码等于把「令牌黑名单 / 限流计数 /
+      # AI 任务 Stream」交给整个局域网。默认值仅用于本机开发，生产请通过环境变量覆盖。
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      # volatile-lru：只淘汰带 TTL 的 key（业务缓存）。
+      # 之前用 allkeys-lru 会把无 TTL 的 AI 任务 Stream（analyze:tasks）和令牌黑名单一起淘汰，造成任务丢失；
+      # 现在无 TTL 的结构性数据永远不会被淘汰，内存不足时新写入报 OOM 而不是静默丢任务（可观测）。
+      - --maxmemory-policy
+      - volatile-lru
+      - --requirepass
+      - "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
+    ports:
+      - "6380:6379"
+    volumes:
+      - ticket-redis-data:/data
+    healthcheck:
+      # $$ 让容器内 shell 展开 $REDIS_PASSWORD（与 environment 同源），密码不重复出现在 compose 里
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  agent-redis:
+    image: redis:7.2
+    container_name: ticket-agent-redis
+    environment:
+      # 密码走环境变量；默认值仅用于本机开发，生产请覆盖
+      AGENT_REDIS_PASSWORD: "${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}"
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      # noeviction：对话记忆 / 结果缓存不允许被淘汰；它们都带 TTL，正常情况下靠过期回收
+      - --maxmemory-policy
+      - noeviction
+      # 访问密码（compose 在解析时做变量插值，与 environment 中的值同源）
+      - --requirepass
+      - "${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}"
+    ports:
+      - "6381:6379"
+    volumes:
+      - ticket-agent-redis-data:/data
+    healthcheck:
+      # $$ 让容器内 shell 展开 $AGENT_REDIS_PASSWORD，密码不出现在 compose 文件里
+      test: ["CMD-SHELL", "redis-cli -a \"$$AGENT_REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  ticket-redis-data:
+  ticket-agent-redis-data:
