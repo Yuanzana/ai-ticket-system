@@ -72,7 +72,14 @@ request.interceptors.response.use(function (response) {
     }
     // 其他网络/HTTP 错误（silent 请求不弹错）
     if (!error.config?.silent) {
-        ElMessage.error(msg || '网络异常')
+        if (status === 429) {
+            // 限流是「稍后再试」而不是故障，提示要说清等多久
+            ElMessage.warning(msg || '操作过于频繁，请稍后再试')
+        } else if (status === 403) {
+            ElMessage.error(msg || '当前账号无此操作权限')
+        } else {
+            ElMessage.error(msg || '网络异常')
+        }
     }
     return Promise.reject(error)
 })

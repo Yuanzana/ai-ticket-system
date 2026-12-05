@@ -50,10 +50,28 @@
         </div>
       </div>
 
-      <el-table :data="list" v-loading="loading" class="ticket-table" row-key="id">
+      <!-- 手机端：表格列必然溢出，改成卡片列表（信息不减少，只是重排） -->
+      <div v-if="isPhone" class="ticket-cards" v-loading="loading" element-loading-text="正在加载工单">
+        <article v-for="row in list" :key="row.id" class="ticket-card">
+          <h3 class="ticket-card__title">{{ row.title }}</h3>
+          <div class="ticket-card__meta num">#{{ row.id }} · {{ formatDateTime(row.createTime) }}</div>
+          <div class="ticket-card__tags">
+            <StatusTag :type="statusTagType(row.status)">{{ statusLabel[row.status] || row.status }}</StatusTag>
+            <StatusTag :type="aiTagType(row.aiStatus)">{{ aiStatusLabel[row.aiStatus] || row.aiStatus || '未分析' }}</StatusTag>
+            <span v-if="row.faultType" class="kind-tag">{{ faultTypeLabel[row.faultType] || row.faultType }}</span>
+          </div>
+          <el-button link type="primary" @click="router.push(`/ticket/${row.id}`)">查看详情</el-button>
+        </article>
+        <div v-if="!list.length && !loading" class="empty-state">
+          <div class="empty-state__title">暂无工单</div>
+          <div>当前筛选条件下没有数据，可调整条件或新建工单</div>
+        </div>
+      </div>
+
+      <el-table v-else :data="list" v-loading="loading" element-loading-text="正在加载工单" class="ticket-table" row-key="id">
         <!-- 标题与编号/时间合并成一列：台账里标题是主信息，编号与时间作为副信息跟随，
              既省掉两列宽度（窄屏不再横向滚动），也不丢失关键字段 -->
-        <el-table-column label="工单" min-width="260">
+        <el-table-column label="工单" :min-width="isNarrow ? 200 : 260">
           <template #default="{ row }">
             <div class="cell-main">
               <span class="cell-main__title" :title="row.title">{{ row.title }}</span>
@@ -61,7 +79,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="88">
+        <el-table-column v-if="!isNarrow" label="类型" width="88">
           <template #default="{ row }">
             <span v-if="row.faultType" class="kind-tag">{{ faultTypeLabel[row.faultType] || row.faultType }}</span>
             <span v-else class="text-secondary">未分类</span>
@@ -128,6 +146,10 @@ const loading = ref(false)
 
 // 窄屏（<1100）只保留关键列：类型与 AI 分析让位，避免固定操作列盖住「状态」
 const isNarrow = useNarrow(1100)
+// 手机（<768）整表换成卡片列表：7 列在 390px 宽下必然溢出，横向滚动查工单几乎不可用
+const isPhone = useNarrow(768)
+
+
 
 // 搜索表单：status 单选，dateRange 为 [开始日期, 结束日期]（YYYY-MM-DD）
 const query = reactive({ status: '', dateRange: [] })
@@ -212,6 +234,40 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 手机端卡片列表：每张卡是一张工单，主信息在上、状态标签居中、操作在下 */
+.ticket-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.ticket-card {
+  padding: var(--spacing-lg);
+  border: 1px solid var(--border-split);
+  border-radius: var(--radius-card);
+  background: var(--bg-container);
+}
+
+.ticket-card__title {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--text-subtitle);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.ticket-card__meta {
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+}
+
+.ticket-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin: var(--spacing-md) 0 var(--spacing-sm);
+}
+
 /* 主信息 + 副信息两行结构：主行 14px、副行 12px 三级灰 */
 .cell-main {
   min-width: 0;

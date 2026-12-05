@@ -19,15 +19,20 @@
         </p>
       </div>
       <div class="chat__head-actions">
-        <span class="text-caption">最多保留 {{ maxSessions }} 个会话 · 每会话 {{ maxRounds }} 轮</span>
+        <span class="chat__hint text-caption">最多保留 {{ maxSessions }} 个会话 · 每会话 {{ maxRounds }} 轮</span>
+        <el-button class="sessions-toggle" :icon="Expand" @click="sessionsOpen = true">会话</el-button>
         <el-button :icon="Plus" @click="newSession">新建会话</el-button>
       </div>
     </div>
 
     <div class="chat__body">
-      <!-- 会话列表 -->
-      <aside class="sessions">
-        <div class="sessions__title">最近会话</div>
+      <!-- 会话列表（移动端为抽屉） -->
+      <div v-if="sessionsOpen" class="sessions-mask" @click="sessionsOpen = false" />
+      <aside :class="['sessions', { 'is-open': sessionsOpen }]" aria-label="会话列表">
+        <div class="sessions__title">
+          <span>最近会话</span>
+          <el-button class="sessions__close" link :icon="Close" aria-label="关闭会话列表" @click="sessionsOpen = false" />
+        </div>
         <div v-if="!sessions.length" class="sessions__empty">
           还没有历史会话，发送一条消息试试
         </div>
@@ -36,7 +41,12 @@
             v-for="s in sessions"
             :key="s.sessionId"
             :class="['session-item', { 'is-active': s.sessionId === sessionId }]"
+            role="button"
+            tabindex="0"
+            :aria-current="s.sessionId === sessionId ? 'true' : undefined"
             @click="switchSession(s.sessionId)"
+            @keydown.enter.prevent="switchSession(s.sessionId)"
+            @keydown.space.prevent="switchSession(s.sessionId)"
           >
             <div class="session-item__text">
               <div class="session-item__title" :title="s.title">{{ s.title }}</div>
@@ -47,6 +57,7 @@
               link
               :icon="Delete"
               title="删除会话"
+              :aria-label="`删除会话 ${s.title}`"
               @click.stop="removeSession(s)"
             />
           </div>
@@ -135,8 +146,13 @@
               v-for="(q, i) in quickActions"
               :key="i"
               class="quick__card"
+              role="button"
+              tabindex="0"
               :title="q.example"
+              :aria-label="`${q.name}：${q.example}`"
               @click="fillExample(q.example)"
+              @keydown.enter.prevent="fillExample(q.example)"
+              @keydown.space.prevent="fillExample(q.example)"
             >
               <el-icon class="quick__icon"><component :is="q.icon" /></el-icon>
               <div class="quick__body">
@@ -147,7 +163,7 @@
           </div>
 
           <div v-if="loading" class="msg msg--assistant">
-            <div class="msg__bubble msg__bubble--loading">
+            <div class="msg__bubble msg__bubble--loading" role="status" aria-live="polite">
               <el-icon class="is-loading"><Loading /></el-icon>
               <span>正在理解问题并调用工具…</span>
             </div>
@@ -161,6 +177,7 @@
             type="textarea"
             :rows="2"
             resize="none"
+            aria-label="输入你的问题"
             placeholder="试试：今天有哪些待处理的网络工单？ / 工单 #3 怎么处理的？"
             @keydown.enter.exact.prevent="onSend"
           />
@@ -176,12 +193,14 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
+  Close,
   Collection,
   Connection,
   DataAnalysis,
   Delete,
   Document,
   EditPen,
+  Expand,
   Link,
   Loading,
   Plus,
@@ -200,6 +219,8 @@ const WELCOME = '你好，我是 IT 运维 AI 助手。可以直接描述问题�
 const messages = ref([{ role: 'assistant', content: WELCOME }])
 const loading = ref(false)
 const scrollRef = ref(null)
+// 移动端会话抽屉
+const sessionsOpen = ref(false)
 
 // 页面关联工单：详情页「问 AI」跳过来时带 ?ticketId=xx，
 // 透传给后端后 Agent 会把它拼进提示词，优先围绕这张工单查询或操作
@@ -245,6 +266,7 @@ const restoreSession = async (sid) => {
 
 // 切换到列表里的某个会话
 const switchSession = (sid) => {
+  sessionsOpen.value = false
   if (!sid || sid === sessionId.value) return
   sessionId.value = sid
   sessionStorage.setItem('current_sid', sid)
@@ -523,9 +545,30 @@ const onSend = async () => {
 }
 
 .sessions__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 0 var(--spacing-sm) var(--spacing-sm);
   font-size: var(--text-caption);
   color: var(--text-tertiary);
+}
+
+.sessions__close {
+  display: none;
+}
+
+.sessions-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1900;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+/* 会话项与快捷卡获得焦点时要有明确指示（鼠标 hover 已有底色，键盘不能只靠底色） */
+.session-item:focus-visible,
+.quick__card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 .sessions__empty {
@@ -685,6 +728,9 @@ const onSend = async () => {
 .msg {
   display: flex;
   margin-bottom: var(--spacing-lg);
+  /* 长对话只渲染视口附近的节点：content-visibility 让浏览器跳过屏外消息的布局与绘制 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
 }
 
 .msg--user {
@@ -955,8 +1001,56 @@ const onSend = async () => {
   color: var(--text-tertiary);
 }
 
+/* 窄屏：会话栏收成抽屉，顶部出现「会话」开关 */
+.sessions-toggle {
+  display: none;
+}
+
 @media (max-width: 860px) {
+  .sessions-toggle {
+    display: inline-flex;
+  }
+
+  .chat__hint {
+    display: none;
+  }
+
   .sessions {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2000;
+    width: 260px;
+    border-radius: 0;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: var(--shadow-popup);
+  }
+
+  .sessions.is-open {
+    transform: translateX(0);
+  }
+
+  .sessions__close {
+    display: inline-flex;
+  }
+}
+
+/* 手机：输入区贴底并留出安全区，发送按钮占满宽度更易点 */
+@media (max-width: 640px) {
+  .composer {
+    position: sticky;
+    bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0);
+    background: var(--bg-container);
+  }
+
+  .composer .el-button {
+    height: var(--touch-target);
+  }
+
+  .composer__hint {
     display: none;
   }
 }

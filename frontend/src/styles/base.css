@@ -10,6 +10,42 @@
    靠选择器权重取胜，避免与按需引入的组件样式打架（加载顺序不可控）。
    ========================================================================== */
 
+/* 键盘焦点必须可见：Element 的按钮/输入框默认只有边框变色，键盘用户几乎看不出焦点在哪 */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* 跳到主内容：键盘用户按 Tab 第一下就能跳过导航 */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  background: var(--color-primary);
+  color: #fff;
+  font-size: var(--text-body);
+  border-radius: 0 0 var(--radius-control) 0;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
+/* 尊重系统的「减少动态效果」设置 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);
@@ -27,6 +63,7 @@ body {
   flex-direction: column;
   gap: var(--spacing-lg);
   min-width: 0;
+  max-width: 100%;
 }
 
 .page-head {
@@ -348,4 +385,114 @@ body {
   color: var(--text-secondary);
   font-size: var(--text-body);
   margin-bottom: var(--spacing-xs);
+}
+
+
+/* ---------- 移动端基线 ---------- */
+@media (max-width: 768px) {
+  .page {
+    gap: var(--spacing-md);
+  }
+
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-sm);
+  }
+
+  .page-head__actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .page-head__actions .el-button {
+    flex: 1 1 auto;
+  }
+
+  .panel,
+  .panel--tight {
+    padding: var(--spacing-lg);
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  /* 行内标签在窄屏会把控件挤出去：改成标签在上、控件独占一行。
+     注意选择器要带上 .el-form--inline：Element 的 `.el-form--inline .el-form-item`
+     与 `.toolbar .el-form-item` 同权重且后注入，不加这一层会被覆盖回 inline-flex */
+  .toolbar .el-form.el-form--inline .el-form-item,
+  .toolbar .el-form-item {
+    display: block;
+    margin-right: 0;
+    margin-bottom: var(--spacing-sm);
+    width: 100%;
+  }
+
+  .toolbar .el-form.el-form--inline .el-form-item__label,
+  .toolbar .el-form-item__label {
+    display: block;
+    width: auto;
+    padding: 0 0 var(--spacing-xs);
+    text-align: left;
+    line-height: 1.4;
+  }
+
+  .toolbar .el-form.el-form--inline .el-form-item__content,
+  .toolbar .el-form-item__content {
+    display: block;
+    min-width: 0;
+  }
+
+  .toolbar .el-form-item .el-select,
+  .toolbar .el-form-item .el-date-editor,
+  .toolbar .el-form-item .el-date-editor--daterange {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  /* Element 的日期区间输入默认 min-width 350px，在窄屏上会把整页撑出横向滚动 */
+  .toolbar .el-form-item .el-date-editor--daterange {
+    min-width: 0 !important;
+  }
+
+  /* 区间选择面板默认固定 646px，窄屏改为跟随视口 */
+  .el-date-range-picker {
+    width: 100% !important;
+    max-width: 100vw;
+  }
+
+  .toolbar__actions {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .table-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-sm);
+  }
+
+  .kv__label {
+    width: 72px;
+  }
+
+  .form-footer .el-button {
+    flex: 1 1 0;
+  }
+}
+
+/* 触屏设备：点击区放大到 44px，避免误触（桌面鼠标不需要） */
+@media (pointer: coarse) {
+  .el-button,
+  .el-input__wrapper,
+  .el-select__wrapper {
+    min-height: var(--touch-target);
+  }
+
+  .el-button.is-link {
+    min-height: auto;
+    padding: var(--spacing-xs) 0;
+  }
 }

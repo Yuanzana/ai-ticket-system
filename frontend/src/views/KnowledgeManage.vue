@@ -64,7 +64,7 @@
         <el-table :data="list" v-loading="loading" class="knowledge-table" row-key="id">
           <!-- 标题 + 内容摘要合并成「知识」列：主信息在上、摘要在下，
                既省列宽（窄屏不横向滚动），也比截断的纯标题更好判断内容 -->
-          <el-table-column label="知识" min-width="240">
+          <el-table-column label="知识" :min-width="isPhone ? 180 : 240">
             <template #default="{ row }">
               <div class="cell-main">
                 <span class="cell-main__title" :title="row.title">{{ row.title }}</span>
@@ -87,7 +87,7 @@
               </StatusTag>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" width="130" align="right">
+          <el-table-column v-if="!isPhone" label="创建时间" width="130" align="right">
             <template #default="{ row }">
               <span class="num text-caption">{{ formatDateTime(row.createTime) }}</span>
             </template>
@@ -131,6 +131,8 @@ const submitting = ref(false)
 
 // 窄屏隐藏次要列，保证「知识 / 向量化 / 操作」三列可见不重叠
 const isNarrow = useNarrow(1100)
+// 手机再收掉创建时间，并把标题列压到 180，三列刚好落在 390px 屏内
+const isPhone = useNarrow(768)
 
 const categoryLabel = {
   network: '网络',

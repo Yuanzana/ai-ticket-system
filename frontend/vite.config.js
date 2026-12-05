@@ -25,5 +25,15 @@ export default defineConfig({
         changeOrigin: true
       }
     }
+  },
+  // 预览构建产物时同样需要 /api 代理，否则只能看静态页面、点不动任何接口
+  preview: {
+    port: 4173,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true
+      }
+    }
   }
 })

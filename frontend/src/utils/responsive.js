@@ -9,18 +9,28 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 export function useNarrow(maxWidth = 1100) {
   const narrow = ref(false)
+  let pending = 0
 
-  const update = () => {
+  const apply = () => {
+    pending = 0
     narrow.value = window.innerWidth <= maxWidth
   }
 
+  // 同一帧内合并多次 resize：跨越阈值时模板会增删表格列，
+  // 不节流的话拖拽窗口时每个像素都触发一次整表重排
+  const update = () => {
+    if (pending) return
+    pending = requestAnimationFrame(apply)
+  }
+
   onMounted(() => {
-    update()
-    window.addEventListener('resize', update)
+    apply()
+    window.addEventListener('resize', update, { passive: true })
   })
 
   onBeforeUnmount(() => {
     window.removeEventListener('resize', update)
+    if (pending) cancelAnimationFrame(pending)
   })
 
   return narrow

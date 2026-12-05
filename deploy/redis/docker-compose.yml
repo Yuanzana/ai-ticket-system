@@ -35,7 +35,8 @@ services:
       - --requirepass
       - "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
     ports:
-      - "6380:6379"
+      # 宿主端口可用 REDIS_HOST_PORT 覆盖（默认 6380）；被其它项目占用时改这个变量即可
+      - "${REDIS_HOST_PORT:-6380}:6379"
     volumes:
       - ticket-redis-data:/data
     healthcheck:
