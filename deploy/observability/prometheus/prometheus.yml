@@ -7,6 +7,15 @@ global:
   evaluation_interval: 15s
   scrape_timeout: 10s
 
+# 第一阶段：告警规则与 Alertmanager
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   # Prometheus 自身
   - job_name: prometheus

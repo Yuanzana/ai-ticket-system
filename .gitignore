@@ -35,3 +35,11 @@ agent/.env
 *.iml
 .DS_Store
 Thumbs.db
+
+# ---- 第一阶段：含内部令牌的 Alertmanager 配置（由脚本生成）----
+deploy/observability/alertmanager/alertmanager.yml
+# ---- 附件本地卷 ----
+backend/data/
+data/
+# ---- Nginx TLS 私钥 ----
+deploy/nginx/certs/

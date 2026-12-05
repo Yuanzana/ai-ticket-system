@@ -1,1 +1,21 @@
 # Milvus 用户自定义配置（留空即用默认值；需要调参时在此追加）
+
+# ============================================================
+# 可选：开启 Milvus 认证（第一阶段交付项，默认不启用）
+#
+# 为什么默认不开：
+#   1. 开启后所有客户端必须带账号密码，agent/.env 的 MILVUS_URI 要改成
+#      http://<user>:<password>@127.0.0.1:19530，API 与 Worker 都要重启；
+#   2. Milvus 默认 root 密码是 "Milvus"，直接开认证等于把公开口令当密码，
+#      必须先改密码再开，否则比不开更糟。
+#
+# 启用步骤：
+#   1. 生成强口令（不要用默认值），填到下面 defaultRootPassword；
+#   2. 去掉下面两行的注释，然后 docker compose -f agent/milvus/docker-compose.yml up -d；
+#   3. 更新 agent/.env：MILVUS_URI=http://root:<口令>@127.0.0.1:19530；
+#   4. 重启 Agent API 与 Worker。
+# ============================================================
+# common:
+#   security:
+#     authorizationEnabled: true
+#     defaultRootPassword: "<改成强口令>"

@@ -64,6 +64,18 @@ public class Ticket {
     @Version
     private Integer version;
 
+    /** 解决时限（第一阶段 SLA）；历史数据为空表示不参与计算 */
+    private LocalDateTime slaDueAt;
+
+    /** 是否已超时：0 否 / 1 是 */
+    private Integer slaBreached;
+
+    /** 来源：MANUAL 手工提交 / ALERT 告警自动建单 */
+    private String source;
+
+    /** 外部幂等键（告警指纹），用于告警去重 */
+    private String externalKey;
+
     private LocalDateTime createTime;
 
     private LocalDateTime updateTime;

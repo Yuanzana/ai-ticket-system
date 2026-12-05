@@ -108,6 +108,12 @@ public class TicketService {
     @Autowired
     private MeterRegistry meterRegistry;
 
+    @Autowired
+    private NotificationService notificationService;
+
+    @Autowired
+    private SlaService slaService;
+
     @Value("${app.auth.data-scope:own}")
     private String dataScope;
 
@@ -171,7 +177,11 @@ public class TicketService {
         Ticket t = new Ticket();
         t.setTitle(req.getTitle());
         t.setDescription(req.getDescription());
-        t.setPriority(req.getPriority() == null ? "MEDIUM" : req.getPriority());
+        t.setPriority(normalizePriority(req.getPriority()));
+        // 第一阶段 SLA：按优先级给解决时限；来源标记为手工提交
+        t.setSlaDueAt(slaService.computeDue(now, t.getPriority()));
+        t.setSlaBreached(0);
+        t.setSource("MANUAL");
         t.setStatus(TicketStateMachine.PENDING);
         t.setSubmitterId(uid);
         // 用户自选类型先落库：排队期间前端就能显示，AI 结果回来后再覆盖
@@ -553,7 +563,12 @@ public class TicketService {
         }
         String resolution = req.getResolution() == null || req.getResolution().isBlank()
                 ? null : req.getResolution().trim();
-        boolean anything = statusChanged || req.getAssigneeId() != null || faultType != null || resolution != null;
+        boolean priorityChanged = req.getPriority() != null
+                && !req.getPriority().equalsIgnoreCase(t.getPriority());
+        boolean assigneeChanged = req.getAssigneeId() != null
+                && !Objects.equals(req.getAssigneeId(), t.getAssigneeId());
+        boolean anything = statusChanged || req.getAssigneeId() != null || faultType != null
+                || resolution != null || priorityChanged;
 
         if (anything) {
             Integer expectedVersion = req.getVersion() != null ? req.getVersion() : t.getVersion();
@@ -567,6 +582,13 @@ public class TicketService {
             }
             if (req.getAssigneeId() != null) {
                 patch.set(Ticket::getAssigneeId, req.getAssigneeId());
+            }
+            if (priorityChanged) {
+                patch.set(Ticket::getPriority, normalizePriority(req.getPriority()));
+                // 已超时的工单不重算时限：超时是既成事实，改优先级不能把红标洗掉
+                if (t.getSlaBreached() == null || t.getSlaBreached() == 0) {
+                    patch.set(Ticket::getSlaDueAt, slaService.computeDue(LocalDateTime.now(), req.getPriority()));
+                }
             }
             if (faultType != null) {
                 patch.set(Ticket::getFaultType, faultType);
@@ -589,6 +611,20 @@ public class TicketService {
                 ticketLogMapper.insert(logRow);
             }
             cacheService.delete(DETAIL_KEY + id);
+
+            // 通知（第一阶段）：指派给处理人、状态变更通知提交人。失败不影响主流程
+            try {
+                if (assigneeChanged) {
+                    notificationService.notify(req.getAssigneeId(), id, "ASSIGNED",
+                            "工单 #" + id + " 已指派给你", "「" + t.getTitle() + "」请及时处理。");
+                }
+                if (statusChanged) {
+                    notificationService.notify(t.getSubmitterId(), id, "STATUS_CHANGED",
+                            "工单 #" + id + " 状态已更新", "「" + t.getTitle() + "」当前状态：" + targetStatus);
+                }
+            } catch (Exception e) {
+                log.warn("工单 {} 通知发送失败：{}", id, e.getMessage());
+            }
 
             // 状态 / 故障类型变化后同步向量库标量（异步，失败不影响业务）
             Ticket snapshot = new Ticket();
@@ -666,6 +702,57 @@ public class TicketService {
     }
 
     /** 空串归一为 null；非法类型返回 null 并由调用方决定是否报错 */
+    /** 优先级归一化：空值按 MEDIUM，非法值直接 400（避免脏数据进库）。 */
+    private static String normalizePriority(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "MEDIUM";
+        }
+        String p = raw.trim().toUpperCase();
+        if (!List.of("LOW", "MEDIUM", "HIGH", "URGENT").contains(p)) {
+            throw BusinessException.badRequest("非法优先级：" + raw);
+        }
+        return p;
+    }
+
+    /**
+     * 告警自动建单（第一阶段）。返回 null 表示幂等命中（同一告警已有未关闭工单）。
+     *
+     * 与手工提交的区别：提交人是系统账号（app.alert.system-user-id），
+     * 来源标记 ALERT，并用告警指纹做幂等键——Alertmanager 会重复推送同一告警，
+     * 没有幂等键会在一次抖动里刷出几十张工单。
+     */
+    public Ticket createFromAlert(String title, String description, String priority,
+                                  String externalKey, Long systemUserId) {
+        Ticket existing = ticketMapper.selectOne(Wrappers.<Ticket>lambdaQuery()
+                .eq(Ticket::getExternalKey, externalKey)
+                .ne(Ticket::getStatus, "CLOSED")
+                .last("LIMIT 1"));
+        if (existing != null) {
+            return null;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        Ticket t = new Ticket();
+        t.setTitle(truncate(title, 200));
+        t.setDescription(description == null ? "" : description);
+        t.setPriority(normalizePriority(priority));
+        t.setStatus(TicketStateMachine.PENDING);
+        t.setSubmitterId(systemUserId);
+        t.setAiStatus(asyncEnabled ? QUEUED : RUNNING);
+        t.setAiAttempt(0);
+        t.setSource("ALERT");
+        t.setExternalKey(externalKey);
+        t.setSlaDueAt(slaService.computeDue(now, t.getPriority()));
+        t.setSlaBreached(0);
+        t.setCreateTime(now);
+        t.setUpdateTime(now);
+        ticketMapper.insert(t);
+        meterRegistry.counter("ticket.submitted").increment();
+        if (asyncEnabled && !analyzeTaskPublisher.publish(t.getId(), t.getTitle(), t.getDescription(), null, 0)) {
+            log.warn("告警工单 {} 入队失败，保留 QUEUED 等待补偿任务", t.getId());
+        }
+        return t;
+    }
+
     private static String normalizeFaultType(String faultType) {
         if (faultType == null) {
             return null;

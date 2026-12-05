@@ -36,9 +36,10 @@ public final class TicketUpdatePolicy {
         }
         boolean touchesAdminField = req.getAssigneeId() != null
                 || notBlank(req.getFaultType())
-                || notBlank(req.getResolution());
+                || notBlank(req.getResolution())
+                || notBlank(req.getPriority());
         if (touchesAdminField) {
-            throw new BusinessException(403, "仅管理员可修改处理人 / 故障类型 / 处理结果");
+            throw new BusinessException(403, "仅管理员可修改处理人 / 故障类型 / 处理结果 / 优先级");
         }
         String target = req.getStatus();
         if (target != null && !target.equals(fromStatus)) {

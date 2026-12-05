@@ -10,11 +10,26 @@
 # BIND_ADDR 默认 127.0.0.1：监控端口不暴露到局域网；需要远程看板时改为 0.0.0.0。
 # ============================================================
 services:
+  # 第一阶段：告警 → 工单。配置文件由 scripts/setup-alertmanager.ps1 生成（内含内部令牌）
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: ticket-alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:9093:9093"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v2.54.1
     container_name: ticket-prometheus
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - ticket-prometheus-data:/prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml

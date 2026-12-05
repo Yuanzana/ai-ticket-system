@@ -14,6 +14,10 @@ public class TicketUpdateRequest {
     @Pattern(regexp = "|PENDING|PROCESSING|RESOLVED|CLOSED", message = "非法工单状态")
     private String status;
 
+    /** 优先级：LOW/MEDIUM/HIGH/URGENT（仅管理员可改，改动会重算 SLA） */
+    @Pattern(regexp = "|LOW|MEDIUM|HIGH|URGENT", message = "非法优先级")
+    private String priority;
+
     /** 处理人 ID */
     private Long assigneeId;
 

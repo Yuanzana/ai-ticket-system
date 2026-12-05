@@ -19,6 +19,9 @@ public class TicketListItem {
     private String faultType;
     private String status;
     private String priority;
+
+    /** 是否已超时（列表里直接给红标，不用点进详情才知道） */
+    private Integer slaBreached;
     private String aiStatus;
     private Long submitterId;
     private LocalDateTime createTime;

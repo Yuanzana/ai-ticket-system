@@ -16,6 +16,15 @@ public class TicketResponse {
     private String faultType;
     private String status;
     private String priority;
+
+    /** 解决时限（第一阶段 SLA） */
+    private java.time.LocalDateTime slaDueAt;
+
+    /** 是否已超时 */
+    private Integer slaBreached;
+
+    /** MANUAL / ALERT */
+    private String source;
     private Long submitterId;
     private Long assigneeId;
     private String aiSuggestion;

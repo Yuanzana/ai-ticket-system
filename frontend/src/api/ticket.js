@@ -38,3 +38,41 @@ export function updateTicket(id, data) {
 export function retryAi(id) {
     return request.post(`/ticket/${id}/ai-retry`)
 }
+
+// ---------- 附件（第一阶段）----------
+// 上传：必须显式覆盖 Content-Type，否则实例默认的 application/json 会让后端拿不到文件
+export function uploadAttachment(ticketId, file) {
+    const fd = new FormData()
+    fd.append('file', file)
+    return request.post(`/ticket/${ticketId}/attachments`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+    })
+}
+
+export function listAttachments(ticketId) {
+    return request.get(`/ticket/${ticketId}/attachments`)
+}
+
+export function deleteAttachment(ticketId, attachmentId) {
+    return request.delete(`/ticket/${ticketId}/attachments/${attachmentId}`)
+}
+
+// 下载走 fetch 而不是 axios 实例：实例的响应拦截器会按 JSON 解包，blob 会被破坏
+export async function downloadAttachment(ticketId, attachmentId, filename) {
+    const token = localStorage.getItem('ticket_token')
+    const res = await fetch(`/api/ticket/${ticketId}/attachments/${attachmentId}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+    if (!res.ok) {
+        throw new Error(`下载失败（${res.status}）`)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename || 'attachment'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+}

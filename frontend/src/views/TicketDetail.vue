@@ -50,6 +50,28 @@
 
           <section class="panel">
             <div class="panel__head">
+              <h3 class="section-title section-title--bare">附件</h3>
+              <div>
+                <input ref="fileInput" type="file" class="visually-hidden" @change="onFilePicked" />
+                <el-button size="small" :loading="uploading" @click="pickFile">上传附件</el-button>
+              </div>
+            </div>
+            <ul v-if="attachments.length" class="attach-list">
+              <li v-for="a in attachments" :key="a.id" class="attach-item">
+                <span class="attach-item__name" :title="a.filename">{{ a.filename }}</span>
+                <span class="attach-item__meta num">{{ formatSize(a.sizeBytes) }}</span>
+                <el-button link type="primary" @click="onDownload(a)">下载</el-button>
+                <el-button link type="danger" @click="onDeleteAttachment(a)">删除</el-button>
+              </li>
+            </ul>
+            <div v-else class="empty-state">
+              <div class="empty-state__title">暂无附件</div>
+              <div>可上传截图、日志或 PDF（单个不超过 10MB）</div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel__head">
               <h3 class="section-title section-title--bare">AI 处理建议</h3>
               <StatusTag :type="aiStatusTag[ticket.aiStatus] || 'default'">
                 {{ aiStatusLabel[ticket.aiStatus] || ticket.aiStatus || '未分析' }}
@@ -140,6 +162,33 @@
                 </span>
               </div>
               <div class="kv">
+                <span class="kv__label">优先级</span>
+                <span class="kv__value">
+                  <el-select
+                    v-if="isAdmin"
+                    v-model="ticket.priority"
+                    size="small"
+                    style="width: 100%"
+                    @change="onPriorityChange"
+                  >
+                    <el-option label="低" value="LOW" />
+                    <el-option label="中" value="MEDIUM" />
+                    <el-option label="高" value="HIGH" />
+                    <el-option label="紧急" value="URGENT" />
+                  </el-select>
+                  <StatusTag v-else :type="priorityTagType(ticket.priority)">
+                    {{ priorityLabel[ticket.priority] || ticket.priority }}
+                  </StatusTag>
+                </span>
+              </div>
+              <div class="kv">
+                <span class="kv__label">解决时限</span>
+                <span class="kv__value num">
+                  {{ formatDateTime(ticket.slaDueAt, '未设置') }}
+                  <StatusTag v-if="ticket.slaBreached === 1" type="error">已超时</StatusTag>
+                </span>
+              </div>
+              <div class="kv">
                 <span class="kv__label">故障类型</span>
                 <span class="kv__value">
                   <span v-if="ticket.faultType" class="kind-tag">
@@ -200,7 +249,16 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, ChatDotRound } from '@element-plus/icons-vue'
-import { getAiStatus, getTicket, retryAi, updateTicket } from '../api/ticket'
+import {
+  deleteAttachment,
+  downloadAttachment,
+  getAiStatus,
+  getTicket,
+  listAttachments,
+  retryAi,
+  updateTicket,
+  uploadAttachment
+} from '../api/ticket'
 import { formatDateTime } from '../utils/format'
 import StatusTag from '../components/StatusTag.vue'
 
@@ -264,6 +322,68 @@ const aiStatusTag = {
   DONE: 'success',
   FAILED: 'error',
   SKIPPED: 'default'
+}
+
+// 优先级（第一阶段）：与 SLA 时限对应
+const priorityLabel = { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' }
+const priorityTagType = (p) => ({ URGENT: 'error', HIGH: 'warning', MEDIUM: 'info', LOW: 'default' }[p] || 'default')
+
+const onPriorityChange = (priority) => savePatch({ priority })
+
+// ---------- 附件（第一阶段）----------
+const attachments = ref([])
+const uploading = ref(false)
+const fileInput = ref(null)
+
+const loadAttachments = async () => {
+  try {
+    attachments.value = await listAttachments(ticket.value.id)
+  } catch (e) {
+    attachments.value = []
+  }
+}
+
+const pickFile = () => fileInput.value?.click()
+
+const onFilePicked = async (e) => {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  uploading.value = true
+  try {
+    await uploadAttachment(ticket.value.id, file)
+    ElMessage.success('上传成功')
+    await loadAttachments()
+  } catch (err) {
+    // 错误提示由拦截器处理
+  } finally {
+    uploading.value = false
+  }
+}
+
+const onDownload = async (a) => {
+  try {
+    await downloadAttachment(ticket.value.id, a.id, a.filename)
+  } catch (err) {
+    ElMessage.error(err.message || '下载失败')
+  }
+}
+
+const onDeleteAttachment = async (a) => {
+  try {
+    await deleteAttachment(ticket.value.id, a.id)
+    ElMessage.success('已删除')
+    await loadAttachments()
+  } catch (err) {
+    // 错误提示由拦截器处理
+  }
+}
+
+const formatSize = (bytes) => {
+  const n = Number(bytes) || 0
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
 // 相似度：后端给的是 0~1 的余弦值，展示成百分比更易比较；异常值原样兜底
@@ -337,6 +457,7 @@ const load = async ({ keepPolling = true } = {}) => {
   try {
     ticket.value = await getTicket(route.params.id)
     resolution.value = ticket.value.resolution || ''
+    loadAttachments()
     if (keepPolling) pollAi()
   } catch (e) {
     // 保留原因用于错误态；具体提示仍由拦截器弹出
@@ -500,6 +621,50 @@ const onRetryAi = async () => {
 }
 
 /* 参考条目：列表式而非卡片套卡片，密度更高、便于比较 */
+/* 附件列表：一行一条，操作在右侧；长文件名省略 */
+.attach-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attach-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) 0;
+}
+
+.attach-item + .attach-item {
+  border-top: 1px solid var(--border-split);
+}
+
+.attach-item__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-body);
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attach-item__meta {
+  flex-shrink: 0;
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+}
+
+/* 隐藏但保留可聚焦性：上传由可见按钮触发，input 只做文件选择 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .ref-item {
   padding: var(--spacing-md) 0;
 }

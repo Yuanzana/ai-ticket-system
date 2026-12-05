@@ -16,6 +16,8 @@ services:
       # 只读挂载构建产物；目录不存在时 compose 会自动创建空目录，请先 npm run build
       - ../../frontend/dist:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./conf.d:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
     # 容器内 host.docker.internal 指向宿主机，用于反代本机 8080 的后端
     extra_hosts:
       - "host.docker.internal:host-gateway"

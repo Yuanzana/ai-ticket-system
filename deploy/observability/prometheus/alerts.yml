@@ -1,0 +1,54 @@
+# ============================================================
+# 第一阶段告警规则（示例集，按需增删）
+# 告警 → Alertmanager → 后端 /api/internal/alerts → 自动建单（按指纹幂等）
+# ============================================================
+groups:
+  - name: ticket-service
+    rules:
+      - alert: BackendDown
+        expr: up{job="ticket-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "工单后端不可用"
+          description: "SpringBoot 后端（8080/8081）已连续 1 分钟无法抓取。"
+
+      - alert: AgentApiDown
+        expr: up{job="ticket-agent"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agent API 不可用"
+          description: "FastAPI（8000）已连续 2 分钟无法抓取，AI 分析与对话将降级。"
+
+      - alert: AgentWorkerDown
+        expr: up{job="ticket-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AI Worker 不可用"
+          description: "Worker（8001）已连续 2 分钟无法抓取，工单将停留在排队中。"
+
+      - alert: AiAnalysisFailureRateHigh
+        expr: |
+          sum(rate(ticket_ai_result_total{status="FAILED"}[10m]))
+          /
+          clamp_min(sum(rate(ticket_ai_result_total[10m])), 0.001) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI 分析失败率偏高"
+          description: "最近 10 分钟 AI 分析失败率超过 30%，请检查 LLM 配额或网络。"
+
+      - alert: SharedRedisDown
+        expr: redis_up{job="ticket-redis"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "共享 Redis 不可用"
+          description: "缓存 / 限流 / 令牌黑名单 / AI 任务队列均依赖该实例。"

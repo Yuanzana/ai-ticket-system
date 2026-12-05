@@ -27,6 +27,15 @@
           @submit.prevent
         >
           <h3 class="section-title">故障分类</h3>
+          <el-form-item label="优先级" prop="priority">
+            <el-radio-group v-model="form.priority">
+              <el-radio-button value="LOW">低</el-radio-button>
+              <el-radio-button value="MEDIUM">中</el-radio-button>
+              <el-radio-button value="HIGH">高</el-radio-button>
+              <el-radio-button value="URGENT">紧急</el-radio-button>
+            </el-radio-group>
+            <div class="field-hint">优先级决定解决时限（SLA）：紧急 4 小时 / 高 12 小时 / 中 24 小时 / 低 48 小时</div>
+          </el-form-item>
           <el-form-item label="故障类型" prop="faultType">
             <el-select v-model="form.faultType" clearable placeholder="不确定可不选，AI 会自动识别" style="width: 260px">
               <el-option label="网络" value="network" />
@@ -104,7 +113,7 @@ import { submitTicket } from '../api/ticket'
 const router = useRouter()
 
 // 表单数据 —— faultType 为用户自选类型（可空），后端先落库便于排队期间展示
-const form = ref({ title: '', description: '', faultType: '' })
+const form = ref({ title: '', description: '', faultType: '', priority: 'MEDIUM' })
 const formRef = ref(null)
 const loading = ref(false)
 
@@ -141,7 +150,8 @@ const onSubmit = async () => {
     const ticket = await submitTicket({
       title: form.value.title,
       description: form.value.description,
-      faultType: form.value.faultType || ''
+      faultType: form.value.faultType || '',
+      priority: form.value.priority
     }, idemKey.value)
     // 本次提交已完成，下一次提交使用新的幂等键
     idemKey.value = ''
@@ -157,7 +167,7 @@ const onSubmit = async () => {
 // 重置：走 el-form 的 resetFields，连校验状态一起清掉
 const onReset = () => {
   formRef.value?.resetFields()
-  form.value = { title: '', description: '', faultType: '' }
+  form.value = { title: '', description: '', faultType: '', priority: 'MEDIUM' }
 }
 </script>
 
@@ -167,6 +177,12 @@ const onReset = () => {
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: var(--spacing-lg);
   align-items: start;
+}
+
+.field-hint {
+  margin-top: var(--spacing-xs);
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
 }
 
 .submit-form :deep(.el-form-item) {

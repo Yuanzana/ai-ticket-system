@@ -68,6 +68,38 @@
           </div>
         </div>
 
+        <div class="header-right">
+          <!-- 通知铃铛（第一阶段）：站内信 + 未读角标，30s 轮询一次未读数 -->
+          <el-popover placement="bottom-end" :width="340" trigger="click" @show="loadNotifications">
+            <template #reference>
+              <el-badge :value="unread" :hidden="!unread" :max="99" class="notify-badge">
+                <el-button link :icon="Bell" aria-label="通知" />
+              </el-badge>
+            </template>
+            <div class="notify">
+              <div class="notify__head">
+                <span>通知</span>
+                <el-button link type="primary" :disabled="!unread" @click="onReadAll">全部已读</el-button>
+              </div>
+              <div v-if="!notifications.length" class="notify__empty">暂无通知</div>
+              <ul v-else class="notify__list">
+                <li
+                  v-for="n in notifications"
+                  :key="n.id"
+                  :class="['notify__item', { 'is-unread': n.readFlag === 0 }]"
+                  role="button"
+                  tabindex="0"
+                  @click="openNotification(n)"
+                  @keydown.enter.prevent="openNotification(n)"
+                >
+                  <div class="notify__title">{{ n.title }}</div>
+                  <div class="notify__content">{{ n.content }}</div>
+                  <div class="notify__time">{{ formatDateTime(n.createTime) }}</div>
+                </li>
+              </ul>
+            </div>
+          </el-popover>
+
         <el-dropdown trigger="click" @command="onCommand">
           <!-- 用真实按钮做触发器：<span> 触发器键盘无法激活，Tab 之后按回车没反应 -->
           <el-button link class="user-entry" aria-label="用户菜单">
@@ -84,6 +116,7 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        </div>
       </el-header>
 
       <el-main id="main-content" class="layout__main" tabindex="-1">
@@ -97,9 +130,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, ChatDotRound, Document, EditPen, Expand, Reading } from '@element-plus/icons-vue'
+import { ArrowDown, Bell, ChatDotRound, Document, EditPen, Expand, Reading } from '@element-plus/icons-vue'
 import { clearLogin } from '../utils/request'
 import { logout as apiLogout } from '../api/user'
+import { listNotifications, markAllRead, markRead, unreadCount } from '../api/notification'
+import { formatDateTime } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -132,6 +167,57 @@ const activeMenu = computed(() => {
 })
 
 const pageTitle = computed(() => route.meta.title || '工作台')
+
+// ---------- 通知（第一阶段）----------
+const unread = ref(0)
+const notifications = ref([])
+let notifyTimer = null
+
+const refreshUnread = async () => {
+  try {
+    const res = await unreadCount()
+    unread.value = res?.count || 0
+  } catch (e) {
+    // 静默失败：角标不准不影响主流程
+  }
+}
+
+const loadNotifications = async () => {
+  try {
+    const res = await listNotifications(false, 1, 10)
+    // 后端返回 MyBatis-Plus Page：records；兼容 list 以防将来换实现
+    notifications.value = res?.records || res?.list || []
+    refreshUnread()
+  } catch (e) {
+    // 错误提示由拦截器处理
+  }
+}
+
+const openNotification = async (n) => {
+  if (n.readFlag === 0) {
+    await markRead(n.id).catch(() => {})
+    n.readFlag = 1
+    refreshUnread()
+  }
+  if (n.ticketId) {
+    router.push(`/ticket/${n.ticketId}`)
+  }
+}
+
+const onReadAll = async () => {
+  await markAllRead()
+  notifications.value.forEach(n => { n.readFlag = 1 })
+  unread.value = 0
+}
+
+onMounted(() => {
+  refreshUnread()
+  notifyTimer = setInterval(refreshUnread, 30000)
+})
+
+onBeforeUnmount(() => {
+  if (notifyTimer) clearInterval(notifyTimer)
+})
 const avatarText = computed(() => {
   const name = user.value.realName || user.value.username || '?'
   return String(name).trim().slice(0, 1).toUpperCase()
@@ -270,6 +356,81 @@ const onCommand = (command) => {
   align-items: center;
   gap: var(--spacing-sm);
   min-width: 0;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+}
+
+.notify-badge :deep(.el-badge__content) {
+  top: 6px;
+  right: 4px;
+}
+
+.notify__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--spacing-sm);
+  border-bottom: 1px solid var(--border-split);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.notify__empty {
+  padding: var(--spacing-xl) 0;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.notify__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.notify__item {
+  padding: var(--spacing-sm) var(--spacing-xs);
+  border-bottom: 1px solid var(--border-split);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.notify__item:hover {
+  background: var(--fill-base);
+}
+
+.notify__item.is-unread .notify__title::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--color-error);
+  vertical-align: middle;
+}
+
+.notify__title {
+  font-size: var(--text-body);
+  color: var(--text-primary);
+}
+
+.notify__content {
+  margin-top: 2px;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.notify__time {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-tertiary);
 }
 
 /* 汉堡按钮只在窄屏出现 */

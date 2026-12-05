@@ -58,6 +58,7 @@
           <div class="ticket-card__tags">
             <StatusTag :type="statusTagType(row.status)">{{ statusLabel[row.status] || row.status }}</StatusTag>
             <StatusTag :type="aiTagType(row.aiStatus)">{{ aiStatusLabel[row.aiStatus] || row.aiStatus || '未分析' }}</StatusTag>
+            <StatusTag :type="priorityTagType(row.priority)">{{ priorityLabel[row.priority] || row.priority }}</StatusTag>
             <span v-if="row.faultType" class="kind-tag">{{ faultTypeLabel[row.faultType] || row.faultType }}</span>
           </div>
           <el-button link type="primary" @click="router.push(`/ticket/${row.id}`)">查看详情</el-button>
@@ -75,7 +76,10 @@
           <template #default="{ row }">
             <div class="cell-main">
               <span class="cell-main__title" :title="row.title">{{ row.title }}</span>
-              <span class="cell-main__meta num">#{{ row.id }} · {{ formatDateTime(row.createTime) }}</span>
+              <span class="cell-main__meta num">
+                #{{ row.id }} · {{ formatDateTime(row.createTime) }}
+                <span v-if="row.slaBreached === 1" class="cell-main__overdue">已超时</span>
+              </span>
             </div>
           </template>
         </el-table-column>
@@ -83,6 +87,11 @@
           <template #default="{ row }">
             <span v-if="row.faultType" class="kind-tag">{{ faultTypeLabel[row.faultType] || row.faultType }}</span>
             <span v-else class="text-secondary">未分类</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isNarrow" label="优先级" width="88">
+          <template #default="{ row }">
+            <StatusTag :type="priorityTagType(row.priority)">{{ priorityLabel[row.priority] || row.priority }}</StatusTag>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -178,6 +187,10 @@ const aiStatusLabel = {
   FAILED: '失败',
   SKIPPED: '已跳过'
 }
+
+// 优先级（第一阶段）：与 SLA 时限对应，紧急用错误色、低用中性色
+const priorityLabel = { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' }
+const priorityTagType = (p) => ({ URGENT: 'error', HIGH: 'warning', MEDIUM: 'info', LOW: 'default' }[p] || 'default')
 
 // 状态到语义色的映射集中在一处，避免各页面各写一套
 const statusTagType = (status) => ({
@@ -287,5 +300,12 @@ onMounted(load)
   margin-top: 2px;
   font-size: var(--text-caption);
   color: var(--text-tertiary);
+}
+
+/* 超时红标：只用语义色，不加背景，避免与状态标签抢注意力 */
+.cell-main__overdue {
+  margin-left: var(--spacing-xs);
+  color: var(--color-error-text);
+  font-weight: 500;
 }
 </style>
