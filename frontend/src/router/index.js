@@ -8,6 +8,8 @@ const TicketSubmit = () => import('../views/TicketSubmit.vue')
 const TicketDetail = () => import('../views/TicketDetail.vue')
 const KnowledgeManage = () => import('../views/KnowledgeManage.vue')
 const ChatWindow = () => import('../views/ChatWindow.vue')
+const AuditLogs = () => import('../views/AuditLogs.vue')
+const RolePermissions = () => import('../views/RolePermissions.vue')
 
 // 路由表 —— meta.requiresAuth 需登录；meta.adminOnly 仅管理员
 const routes = [
@@ -28,7 +30,10 @@ const routes = [
             { path: 'ticket/submit', component: TicketSubmit, meta: { title: '提交工单' } },
             { path: 'ticket/:id', component: TicketDetail, props: true, meta: { title: '工单详情' } },
             { path: 'knowledge', component: KnowledgeManage, meta: { title: '知识库管理', adminOnly: true } },
-            { path: 'chat', component: ChatWindow, meta: { title: 'AI 助手' } }
+            { path: 'chat', component: ChatWindow, meta: { title: 'AI 助手' } },
+            // 第二阶段：治理类页面，仅管理员（后端另有权限点校验）
+            { path: 'audit', component: AuditLogs, meta: { title: '审计日志', adminOnly: true } },
+            { path: 'rbac', component: RolePermissions, meta: { title: '角色权限', adminOnly: true } }
         ]
     }
 ]

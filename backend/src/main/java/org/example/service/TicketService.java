@@ -114,6 +114,9 @@ public class TicketService {
     @Autowired
     private SlaService slaService;
 
+    @Autowired
+    private RbacService rbacService;
+
     @Value("${app.auth.data-scope:own}")
     private String dataScope;
 
@@ -428,6 +431,13 @@ public class TicketService {
                 .orderByDesc(Ticket::getCreateTime);
         if (scopeOwn()) {
             wrapper.eq(Ticket::getSubmitterId, userContext.getCurrentUserId());
+        } else if (scopeDept()) {
+            Set<Long> ids = deptScopeIds();
+            if (ids.isEmpty()) {
+                // 未分配部门：返回空页而不是全量，避免「没部门 = 看全部」的越权
+                return new Page<>(Math.max(page, 1L), Math.min(Math.max(size, 1L), 100L), 0L);
+            }
+            wrapper.in(Ticket::getSubmitterId, ids);
         }
         applyDateRange(wrapper, dateFrom, dateTo);
 
@@ -643,13 +653,30 @@ public class TicketService {
 
     /** 数据范围：own（默认）时非管理员只能看自己的工单；all 为回滚开关 */
     private boolean scopeOwn() {
-        if ("all".equalsIgnoreCase(dataScope)) {
+        if ("all".equalsIgnoreCase(dataScope) || scopeDept()) {
             return false;
         }
         return !TicketUpdatePolicy.isAdmin(userContext.getCurrentRole());
     }
 
+    /** 第二阶段：data-scope=dept 时可见范围是「本部门 + 下级部门」的工单。 */
+    private boolean scopeDept() {
+        return "dept".equalsIgnoreCase(dataScope)
+                && !TicketUpdatePolicy.isAdmin(userContext.getCurrentRole());
+    }
+
+    /** 部门范围下的可见提交人集合；为空表示什么都看不到（用户未分配部门）。 */
+    private Set<Long> deptScopeIds() {
+        return rbacService.deptScopeUserIds(userContext.getCurrentUserId());
+    }
+
     private void checkReadable(TicketResponse resp) {
+        if (scopeDept()) {
+            if (!deptScopeIds().contains(resp.getSubmitterId())) {
+                throw new BusinessException(403, "无权访问该工单");
+            }
+            return;
+        }
         if (!scopeOwn()) {
             return;
         }
@@ -659,6 +686,12 @@ public class TicketService {
     }
 
     private void checkReadable(Ticket t) {
+        if (scopeDept()) {
+            if (!deptScopeIds().contains(t.getSubmitterId())) {
+                throw new BusinessException(403, "无权访问该工单");
+            }
+            return;
+        }
         if (!scopeOwn()) {
             return;
         }

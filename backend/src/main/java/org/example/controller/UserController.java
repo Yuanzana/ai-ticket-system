@@ -1,6 +1,7 @@
 package org.example.controller;
 
 import jakarta.validation.Valid;
+import org.example.common.AuditLog;
 import org.example.common.Result;
 import org.example.common.UserContext;
 import org.example.dto.LoginRequest;
@@ -30,6 +31,7 @@ public class UserController {
 
     /** 登录：成功返回令牌，失败 401 */
     @PostMapping("/login")
+    @AuditLog(action = "user.login", targetType = "user")
     public Result<LoginResponse> login(@RequestBody @Valid LoginRequest loginRequest) {
         LoginResponse resp = userService.login(loginRequest);
         if (resp == null) {
@@ -40,6 +42,7 @@ public class UserController {
 
     /** 退出登录 */
     @PostMapping("/logout")
+    @AuditLog(action = "user.logout", targetType = "user")
     public Result<Void> logout() {
         userService.logout();
         return Result.success();

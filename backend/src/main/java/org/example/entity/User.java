@@ -21,6 +21,9 @@ public class User {
 
     private String role;
 
+    /** 所属部门（第二阶段组织架构，可为空） */
+    private Long deptId;
+
     private LocalDateTime createTime;
 
 

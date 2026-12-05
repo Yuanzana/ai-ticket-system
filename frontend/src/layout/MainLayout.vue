@@ -47,6 +47,14 @@
             <el-icon><Reading /></el-icon>
             <span>知识库管理</span>
           </el-menu-item>
+          <el-menu-item index="/rbac">
+            <el-icon><Lock /></el-icon>
+            <span>角色权限</span>
+          </el-menu-item>
+          <el-menu-item index="/audit">
+            <el-icon><DocumentChecked /></el-icon>
+            <span>审计日志</span>
+          </el-menu-item>
         </el-menu>
       </template>
     </el-aside>
@@ -130,7 +138,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, Bell, ChatDotRound, Document, EditPen, Expand, Reading } from '@element-plus/icons-vue'
+import { ArrowDown, Bell, ChatDotRound, Document, DocumentChecked, EditPen, Expand, Lock, Reading } from '@element-plus/icons-vue'
 import { clearLogin } from '../utils/request'
 import { logout as apiLogout } from '../api/user'
 import { listNotifications, markAllRead, markRead, unreadCount } from '../api/notification'

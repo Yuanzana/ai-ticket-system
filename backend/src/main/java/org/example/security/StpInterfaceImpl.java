@@ -26,10 +26,14 @@ public class StpInterfaceImpl implements StpInterface {
     @Autowired
     private UserCache userCache;
 
+    @Autowired
+    private org.example.service.RbacService rbacService;
+
     @Override
     public List<String> getPermissionList(Object loginId, String loginType) {
-        // 本项目暂用角色控制，不细分权限点
-        return Collections.emptyList();
+        // 第二阶段：权限点来自 role_permission（admin 隐式全量），供 @SaCheckPermission 使用
+        User user = userCache.get(Long.parseLong(loginId.toString()), userMapper::selectById);
+        return user == null ? Collections.emptyList() : rbacService.permissionsOf(user.getRole());
     }
 
     @Override

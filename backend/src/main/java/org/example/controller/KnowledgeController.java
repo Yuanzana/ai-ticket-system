@@ -3,6 +3,7 @@ package org.example.controller;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.validation.Valid;
+import org.example.common.AuditLog;
 import org.example.common.Result;
 import org.example.dto.KnowledgeRequest;
 import org.example.dto.KnowledgeResponse;
@@ -38,6 +39,7 @@ public class KnowledgeController {
 
     @PostMapping
     @SaCheckRole("admin")
+    @AuditLog(action = "knowledge.create", targetType = "knowledge", idFromResult = true)
     public Result<KnowledgeResponse> create(@RequestBody @Valid KnowledgeRequest req) {
         return Result.success(knowledgeService.create(req));
     }
@@ -67,6 +69,7 @@ public class KnowledgeController {
      */
     @PostMapping("/reconcile")
     @SaCheckRole("admin")
+    @AuditLog(action = "knowledge.reconcile", targetType = "knowledge")
     public Result<ReconcileResult> reconcile() {
         return Result.success(reconcileService.reconcile());
     }
@@ -78,12 +81,14 @@ public class KnowledgeController {
 
     @PutMapping("/{id}")
     @SaCheckRole("admin")
+    @AuditLog(action = "knowledge.update", targetType = "knowledge", idArg = 0)
     public Result<KnowledgeResponse> update(@PathVariable Long id, @RequestBody @Valid KnowledgeRequest req) {
         return Result.success(knowledgeService.update(id, req));
     }
 
     @DeleteMapping("/{id}")
     @SaCheckRole("admin")
+    @AuditLog(action = "knowledge.delete", targetType = "knowledge", idArg = 0)
     public Result<Void> delete(@PathVariable Long id) {
         knowledgeService.delete(id);
         return Result.success();

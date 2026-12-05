@@ -1,6 +1,7 @@
 package org.example.controller;
 
 import jakarta.validation.Valid;
+import org.example.common.AuditLog;
 import org.example.common.Result;
 import org.example.dto.ChatRequest;
 import org.example.dto.ChatResponse;
@@ -30,6 +31,7 @@ public class ChatController {
     private ChatService chatService;
 
     @PostMapping
+    @AuditLog(action = "chat.send", targetType = "chat")
     public Result<ChatResponse> chat(@RequestBody @Valid ChatRequest req) {
         return Result.success(chatService.chat(req));
     }
@@ -48,6 +50,7 @@ public class ChatController {
 
     /** 删除会话（记忆 + 列表项）：{sessionId, success} */
     @DeleteMapping("/history")
+    @AuditLog(action = "chat.clear", targetType = "chat")
     public Result<Map<String, Object>> clearHistory(@RequestParam String sessionId) {
         return Result.success(chatService.clearHistory(sessionId));
     }

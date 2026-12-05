@@ -2,6 +2,7 @@ package org.example.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.validation.Valid;
+import org.example.common.AuditLog;
 import org.example.common.Result;
 import org.example.dto.TicketListItem;
 import org.example.dto.TicketResponse;
@@ -38,6 +39,7 @@ public class TicketController {
      * 前端在每次提交尝试中复用同一个 key 即可安全重试。
      */
     @PostMapping
+    @AuditLog(action = "ticket.create", targetType = "ticket", idFromResult = true)
     public Result<TicketResponse> submit(@RequestBody @Valid TicketSubmitRequest req,
                                          @RequestHeader(value = "Idempotency-Key", required = false)
                                          String idempotencyKey) {
@@ -87,6 +89,7 @@ public class TicketController {
      * 对应失败提示「可稍后重新分析」里承诺的能力；重置 ai_attempt 后重新投递。
      */
     @PostMapping("/{id}/ai-retry")
+    @AuditLog(action = "ticket.ai_retry", targetType = "ticket", idArg = 0)
     public Result<TicketResponse> retryAi(@PathVariable Long id) {
         return Result.success(ticketService.retryAnalysis(id));
     }
@@ -97,6 +100,7 @@ public class TicketController {
     }
 
     @PutMapping("/{id}")
+    @AuditLog(action = "ticket.update", targetType = "ticket", idArg = 0)
     public Result<TicketResponse> update(@PathVariable Long id,
                                         @RequestBody @Valid TicketUpdateRequest req) {
         return Result.success(ticketService.update(id, req));

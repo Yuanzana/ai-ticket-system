@@ -1,5 +1,6 @@
 package org.example.controller;
 
+import org.example.common.AuditLog;
 import org.example.common.Result;
 import org.example.common.UserContext;
 import org.example.dto.AttachmentResponse;
@@ -39,6 +40,7 @@ public class AttachmentController {
     private UserContext userContext;
 
     @PostMapping
+    @AuditLog(action = "attachment.upload", targetType = "ticket", idArg = 0)
     public Result<AttachmentResponse> upload(@PathVariable Long ticketId,
                                             @RequestParam("file") MultipartFile file) {
         return Result.success(attachmentService.upload(ticketId, file, userContext.getCurrentUserId()));
@@ -63,6 +65,7 @@ public class AttachmentController {
     }
 
     @DeleteMapping("/{id}")
+    @AuditLog(action = "attachment.delete", targetType = "ticket", idArg = 0)
     public Result<Void> delete(@PathVariable Long ticketId, @PathVariable Long id) {
         attachmentService.delete(ticketId, id, userContext.getCurrentUserId(),
                 TicketUpdatePolicy.isAdmin(userContext.getCurrentRole()));
