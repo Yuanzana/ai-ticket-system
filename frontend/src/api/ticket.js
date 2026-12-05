@@ -76,3 +76,33 @@ export async function downloadAttachment(ticketId, attachmentId, filename) {
     a.remove()
     URL.revokeObjectURL(url)
 }
+
+// ---------- 第二阶段：检索 / 批量 / 导出 ----------
+export function searchTickets(q, page = 1, size = 10) {
+    return request.get('/ticket/search', { params: { q, page, size } })
+}
+
+export function batchUpdateTickets(ids, payload) {
+    return request.put('/ticket/batch', { ids, ...payload })
+}
+
+// 导出走 fetch：CSV 是文本流，axios 实例的解包拦截器不适用
+export async function exportTicketsCsv(params = {}) {
+    const qs = new URLSearchParams(params).toString()
+    const token = localStorage.getItem('ticket_token')
+    const res = await fetch(`/api/ticket/export${qs ? '?' + qs : ''}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+    if (!res.ok) {
+        throw new Error(`导出失败（${res.status}）`)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tickets-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+}

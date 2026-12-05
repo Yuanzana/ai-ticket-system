@@ -16,6 +16,7 @@
       </div>
       <div class="page-head__actions">
         <el-button :icon="Refresh" @click="load">刷新</el-button>
+        <el-button v-if="isAdmin" :icon="Download" :loading="exporting" @click="onExport">导出 CSV</el-button>
         <el-button type="primary" @click="router.push('/ticket/submit')">新建工单</el-button>
       </div>
     </div>
@@ -24,6 +25,15 @@
       <!-- 筛选区：左筛选、右操作 -->
       <div class="toolbar">
         <el-form :inline="true" :model="query" @submit.prevent>
+          <el-form-item label="关键词">
+            <el-input
+              v-model="query.keyword"
+              placeholder="标题或描述中的词"
+              clearable
+              style="width: 200px"
+              @keyup.enter="onSearch"
+            />
+          </el-form-item>
           <el-form-item label="状态">
             <el-select v-model="query.status" placeholder="全部" clearable style="width: 140px">
               <el-option label="待处理" value="PENDING" />
@@ -69,7 +79,27 @@
         </div>
       </div>
 
-      <el-table v-else :data="list" v-loading="loading" element-loading-text="正在加载工单" class="ticket-table" row-key="id">
+      <!-- 批量操作条：选中后出现，只对管理员开放（后端同样校验） -->
+      <div v-if="isAdmin && selected.length" class="batch-bar">
+        <span>已选 {{ selected.length }} 条</span>
+        <el-select v-model="batchStatus" placeholder="批量改状态" clearable size="small" style="width: 140px">
+          <el-option label="处理中" value="PROCESSING" />
+          <el-option label="已解决" value="RESOLVED" />
+          <el-option label="已关闭" value="CLOSED" />
+        </el-select>
+        <el-button size="small" type="primary" :loading="batching" :disabled="!batchStatus" @click="onBatch">应用</el-button>
+      </div>
+
+      <el-table
+        v-else
+        :data="list"
+        v-loading="loading"
+        element-loading-text="正在加载工单"
+        class="ticket-table"
+        row-key="id"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column v-if="isAdmin" type="selection" width="44" />
         <!-- 标题与编号/时间合并成一列：台账里标题是主信息，编号与时间作为副信息跟随，
              既省掉两列宽度（窄屏不再横向滚动），也不丢失关键字段 -->
         <el-table-column label="工单" :min-width="isNarrow ? 200 : 260">
@@ -139,8 +169,9 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Refresh } from '@element-plus/icons-vue'
-import { listTickets } from '../api/ticket'
+import { Download, Refresh } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { batchUpdateTickets, exportTicketsCsv, listTickets, searchTickets } from '../api/ticket'
 import { formatDateTime } from '../utils/format'
 import { useNarrow } from '../utils/responsive'
 import StatusTag from '../components/StatusTag.vue'
@@ -161,7 +192,25 @@ const isPhone = useNarrow(768)
 
 
 // 搜索表单：status 单选，dateRange 为 [开始日期, 结束日期]（YYYY-MM-DD）
-const query = reactive({ status: '', dateRange: [] })
+const query = reactive({ status: '', dateRange: [], keyword: '' })
+
+// 管理员才显示导出与批量操作（后端另有权限点校验）
+const isAdmin = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('ticket_user') || '{}').role === 'admin'
+  } catch (e) {
+    return false
+  }
+})()
+
+const selected = ref([])
+const batchStatus = ref('')
+const batching = ref(false)
+const exporting = ref(false)
+
+const onSelectionChange = (rows) => {
+  selected.value = rows
+}
 
 const statusLabel = {
   PENDING: '待处理',
@@ -219,7 +268,10 @@ const load = async () => {
       params.dateFrom = query.dateRange[0]
       params.dateTo = query.dateRange[1]
     }
-    const res = await listTickets(params)
+    // 有关键词时走全文检索（相关度排序），否则走普通列表
+    const res = query.keyword
+      ? await searchTickets(query.keyword, page.value, size.value)
+      : await listTickets(params)
     list.value = res.list || []
     total.value = res.total || 0
   } catch (e) {
@@ -239,8 +291,56 @@ const onSearch = () => {
 
 const onReset = () => {
   query.status = ''
-  query.dateRange = []
+  query.dateRange = ''
+  query.keyword = ''
   onSearch()
+}
+
+// 批量改状态：逐条返回结果，失败的条目单独提示，不影响其它条目
+const onBatch = async () => {
+  if (!selected.value.length || !batchStatus.value) return
+  batching.value = true
+  try {
+    const ids = selected.value.map(r => r.id)
+    const results = await batchUpdateTickets(ids, { status: batchStatus.value })
+    const failed = results.filter(r => !r.success)
+    if (failed.length) {
+      ElMessage.warning(`成功 ${results.length - failed.length} 条，失败 ${failed.length} 条：`
+        + failed.slice(0, 3).map(f => `#${f.id} ${f.message}`).join('；'))
+    } else {
+      ElMessage.success(`已批量更新 ${results.length} 条`)
+    }
+    batchStatus.value = ''
+    selected.value = []
+    load()
+  } catch (e) {
+    // 错误提示由拦截器处理
+  } finally {
+    batching.value = false
+  }
+}
+
+// 导出：沿用当前筛选条件（状态 + 日期范围）
+const onExport = async () => {
+  const ok = await ElMessageBox.confirm('导出当前筛选条件下的工单（最多 5000 条），继续吗？', '导出 CSV', {
+    confirmButtonText: '导出',
+    cancelButtonText: '取消'
+  }).then(() => true).catch(() => false)
+  if (!ok) return
+  exporting.value = true
+  try {
+    const params = {}
+    if (query.status) params.status = query.status
+    if (query.dateRange && query.dateRange.length === 2) {
+      params.dateFrom = query.dateRange[0]
+      params.dateTo = query.dateRange[1]
+    }
+    await exportTicketsCsv(params)
+  } catch (e) {
+    ElMessage.error(e.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
 }
 
 onMounted(load)
@@ -248,6 +348,32 @@ onMounted(load)
 
 <style scoped>
 /* 手机端卡片列表：每张卡是一张工单，主信息在上、状态标签居中、操作在下 */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-info-bg);
+  border-radius: var(--radius-control);
+  background: var(--color-info-bg);
+  font-size: var(--text-body);
+  color: var(--text-primary);
+}
+
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-info-bg);
+  border-radius: var(--radius-control);
+  background: var(--color-info-bg);
+  font-size: var(--text-body);
+  color: var(--text-primary);
+}
+
 .ticket-cards {
   display: flex;
   flex-direction: column;

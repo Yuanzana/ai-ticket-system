@@ -1,0 +1,86 @@
+# ============================================================
+# 业务进程编排（第二阶段）
+#
+# 与现有中间件编排（deploy/redis、agent/milvus、deploy/nginx）配合使用：
+#   docker compose up -d                      # 中间件
+#   docker compose -f deploy/app/docker-compose.yml up -d   # 业务进程
+#
+# 容器内访问宿主机服务（MySQL / Redis / Milvus 仍跑在宿主机或各自容器上）：
+#   统一用 host.docker.internal，extra_hosts 保证在 Linux 上也可用。
+#
+# 滚动升级：改镜像 tag 后
+#   docker compose -f deploy/app/docker-compose.yml up -d --no-deps backend
+# 回滚：把 tag 改回上一个版本再执行同一条命令（数据库迁移需人工评估，Flyway 无 undo）。
+# ============================================================
+name: ticket-app
+
+services:
+  backend:
+    image: ticket-backend:${APP_TAG:-1.0.0}
+    build:
+      context: ../..
+      dockerfile: deploy/app/Dockerfile.backend
+    container_name: ticket-backend
+    # 后端没有 .env：四个密钥必须由部署方注入（缺失即启动失败，符合第一阶段的 fail-fast 约定）
+    #   DB_PASSWORD / JWT_SECRET / INTERNAL_TOKEN / REDIS_PASSWORD
+    environment:
+      # 宿主机上的依赖：MySQL(3306) / Redis(6390 或 6380) / Agent(容器网络内)
+      DB_HOST: ${DB_HOST:-host.docker.internal}
+      REDIS_HOST: ${REDIS_HOST:-host.docker.internal}
+      REDIS_PORT: ${REDIS_PORT:-6380}
+      AGENT_BASE_URL: http://agent:8000
+      ATTACHMENT_DIR: /data/attachments
+    volumes:
+      - ../../backend/data/attachments:/data/attachments
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:8081:8081"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    depends_on:
+      - agent
+
+  agent:
+    image: ticket-agent:${APP_TAG:-1.0.0}
+    build:
+      context: ../..
+      dockerfile: deploy/app/Dockerfile.agent
+    container_name: ticket-agent
+    env_file:
+      - ../../agent/.env
+    environment:
+      AGENT_HOST: 0.0.0.0
+      REDIS_URL: redis://:${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}@host.docker.internal:${REDIS_PORT:-6380}/0
+      AGENT_REDIS_URL: redis://:${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}@host.docker.internal:6381/0
+      MILVUS_URI: http://host.docker.internal:19530
+      BACKEND_BASE_URL: http://backend:8080
+    volumes:
+      # Embedding 权重从宿主机挂载，避免镜像里烤 175MB
+      - ../../agent/app/models:/app/app/models:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  worker:
+    image: ticket-agent:${APP_TAG:-1.0.0}
+    container_name: ticket-worker
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - ../../agent/.env
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}@host.docker.internal:${REDIS_PORT:-6380}/0
+      AGENT_REDIS_URL: redis://:${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}@host.docker.internal:6381/0
+      MILVUS_URI: http://host.docker.internal:19530
+      BACKEND_BASE_URL: http://backend:8080
+    volumes:
+      - ../../agent/app/models:/app/app/models:ro
+    ports:
+      - "127.0.0.1:8001:8001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    depends_on:
+      - agent

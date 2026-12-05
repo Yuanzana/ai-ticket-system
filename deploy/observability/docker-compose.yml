@@ -76,6 +76,31 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # ---------- 第二阶段：集中式日志 ----------
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: ticket-loki
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - ticket-loki-data:/loki
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:3100:3100"
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.1.1
+    container_name: ticket-promtail
+    command: -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - ./promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - ../../backend/logs:/var/log/ticket/backend:ro
+      - ../../agent/logs:/var/log/ticket/agent:ro
+      - ticket-promtail-data:/promtail
+    depends_on:
+      - loki
+    restart: unless-stopped
+
   redis-exporter:
     image: oliver006/redis_exporter:v1.62.0
     container_name: ticket-redis-exporter
@@ -108,3 +133,5 @@ services:
 volumes:
   ticket-prometheus-data:
   ticket-grafana-data:
+  ticket-loki-data:
+  ticket-promtail-data:

@@ -1,0 +1,31 @@
+# 第二阶段：日志采集（Promtail）。
+# 采集宿主机上三端日志文件，按 job 打标签，便于在 Grafana 里按 job/traceId 检索。
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /promtail/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: backend
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: backend
+          __path__: /var/log/ticket/backend/*.log
+  - job_name: agent
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: agent
+          __path__: /var/log/ticket/agent/*.log
+  - job_name: nginx
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: nginx
+          __path__: /var/log/ticket/nginx/*.log

@@ -1,0 +1,19 @@
+# ============================================================
+# Agent 镜像（第二阶段容器化）：API 与 Worker 共用同一镜像，靠启动命令区分
+#   API   : python main.py
+#   Worker: python -m app.worker
+# Embedding 模型通过卷挂载（agent/app/models），不在镜像里烤 175MB 权重：
+#   好处是构建快、镜像小；代价是宿主机必须已有模型目录（README 有下载说明）。
+# ============================================================
+FROM python:3.11-slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY agent/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY agent /app
+ENV PYTHONUNBUFFERED=1
+EXPOSE 8000 8001
+HEALTHCHECK --interval=20s --timeout=3s --start-period=60s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+CMD ["python", "main.py"]

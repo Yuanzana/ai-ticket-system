@@ -2,6 +2,7 @@ package org.example.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.validation.Valid;
+import cn.dev33.satoken.annotation.SaCheckPermission;
 import org.example.common.AuditLog;
 import org.example.common.Result;
 import org.example.dto.TicketListItem;
@@ -18,7 +19,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.time.LocalDate;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -92,6 +101,48 @@ public class TicketController {
     @AuditLog(action = "ticket.ai_retry", targetType = "ticket", idArg = 0)
     public Result<TicketResponse> retryAi(@PathVariable Long id) {
         return Result.success(ticketService.retryAnalysis(id));
+    }
+
+    /** 全文检索（第二阶段）：按相关度返回，数据范围与列表一致。 */
+    @GetMapping("/search")
+    public Result<Map<String, Object>> search(@RequestParam String q,
+                                             @RequestParam(defaultValue = "1") long page,
+                                             @RequestParam(defaultValue = "10") long size) {
+        Page<TicketListItem> p = ticketService.search(q, page, size);
+        Map<String, Object> data = new HashMap<>();
+        data.put("list", p.getRecords());
+        data.put("total", p.getTotal());
+        return Result.success(data);
+    }
+
+    /** 批量操作（第二阶段，仅管理员）：逐条返回结果，单条失败不影响其它条目。 */
+    @SaCheckPermission("ticket:update")
+    @AuditLog(action = "ticket.batch_update", targetType = "ticket")
+    @PutMapping("/batch")
+    public Result<List<Map<String, Object>>> batch(@RequestBody Map<String, Object> body) {
+        @SuppressWarnings("unchecked")
+        List<Long> ids = ((List<Object>) body.get("ids")).stream()
+                .map(o -> Long.valueOf(String.valueOf(o)))
+                .collect(java.util.stream.Collectors.toList());
+        String status = body.get("status") == null ? null : String.valueOf(body.get("status"));
+        Long assigneeId = body.get("assigneeId") == null ? null : Long.valueOf(String.valueOf(body.get("assigneeId")));
+        return Result.success(ticketService.batchUpdate(ids, status, assigneeId));
+    }
+
+    /** 导出 CSV（第二阶段）：需要 ticket:export 权限；文件名带日期，便于归档。 */
+    @SaCheckPermission("ticket:export")
+    @AuditLog(action = "ticket.export", targetType = "ticket")
+    @GetMapping("/export")
+    public ResponseEntity<String> export(@RequestParam(required = false) String status,
+                                        @RequestParam(required = false) String dateFrom,
+                                        @RequestParam(required = false) String dateTo) {
+        String csv = ticketService.exportCsv(status, dateFrom, dateTo);
+        String filename = "tickets-" + LocalDate.now() + ".csv";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv);
     }
 
     @GetMapping("/{id}")

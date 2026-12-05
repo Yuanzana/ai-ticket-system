@@ -422,6 +422,124 @@ public class TicketService {
      * 分页列表：状态 + 创建时间范围过滤 + 数据权限。
      * 只查询列表需要的列，TEXT 字段不参与查询。
      */
+    /**
+     * 全文检索（第二阶段）：MySQL FULLTEXT + ngram，按相关度排序。
+     * 数据范围与列表完全一致（own / dept / all），不会因为换了个查询入口就越权。
+     */
+    public Page<TicketListItem> search(String keyword, long page, long size) {
+        if (keyword == null || keyword.isBlank()) {
+            return list(page, size, null, null, null);
+        }
+        LambdaQueryWrapper<Ticket> wrapper = Wrappers.<Ticket>lambdaQuery()
+                .select(Ticket::getId, Ticket::getTitle, Ticket::getFaultType, Ticket::getStatus,
+                        Ticket::getPriority, Ticket::getAiStatus, Ticket::getSubmitterId,
+                        Ticket::getCreateTime)
+                // {0} 由 MyBatis-Plus 做参数绑定，避免把用户输入拼进 SQL
+                .apply("MATCH(title, description) AGAINST({0} IN NATURAL LANGUAGE MODE)", keyword.trim())
+                .orderByDesc(Ticket::getCreateTime);
+        if (scopeOwn()) {
+            wrapper.eq(Ticket::getSubmitterId, userContext.getCurrentUserId());
+        } else if (scopeDept()) {
+            Set<Long> ids = deptScopeIds();
+            if (ids.isEmpty()) {
+                return new Page<>(Math.max(page, 1L), Math.min(Math.max(size, 1L), 100L), 0L);
+            }
+            wrapper.in(Ticket::getSubmitterId, ids);
+        }
+        Page<Ticket> result = ticketMapper.selectPage(pageOf(page, size), wrapper);
+        Page<TicketListItem> rp = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
+        rp.setRecords(result.getRecords().stream().map(this::toListItem).collect(Collectors.toList()));
+        return rp;
+    }
+
+    /**
+     * 批量操作（第二阶段，仅管理员）：逐条复用 update()，因此状态机、乐观锁、审计、通知
+     * 与单条操作完全一致；单条失败不影响其它条目，逐条返回结果供前端提示。
+     */
+    public List<Map<String, Object>> batchUpdate(List<Long> ids, String status, Long assigneeId) {
+        if (!TicketUpdatePolicy.isAdmin(userContext.getCurrentRole())) {
+            throw new BusinessException(403, "仅管理员可批量操作");
+        }
+        if (ids == null || ids.isEmpty()) {
+            throw BusinessException.badRequest("未选择工单");
+        }
+        if (ids.size() > 200) {
+            throw BusinessException.badRequest("单次最多批量处理 200 条");
+        }
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (Long id : ids) {
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", id);
+            try {
+                org.example.dto.TicketUpdateRequest req = new org.example.dto.TicketUpdateRequest();
+                req.setStatus(status);
+                req.setAssigneeId(assigneeId);
+                update(id, req);
+                row.put("success", true);
+            } catch (BusinessException e) {
+                row.put("success", false);
+                row.put("message", e.getMessage());
+            } catch (Exception e) {
+                row.put("success", false);
+                row.put("message", "处理失败");
+            }
+            results.add(row);
+        }
+        return results;
+    }
+
+    /** 导出 CSV（第二阶段）：同样受数据范围约束，最多 5000 行，避免把整库拉下来。 */
+    public String exportCsv(String status, String dateFrom, String dateTo) {
+        LambdaQueryWrapper<Ticket> wrapper = Wrappers.<Ticket>lambdaQuery()
+                .select(Ticket::getId, Ticket::getTitle, Ticket::getStatus, Ticket::getPriority,
+                        Ticket::getFaultType, Ticket::getSubmitterId, Ticket::getAssigneeId,
+                        Ticket::getCreateTime, Ticket::getUpdateTime, Ticket::getAiStatus)
+                .eq(status != null && !status.isBlank(), Ticket::getStatus, status)
+                .orderByDesc(Ticket::getCreateTime)
+                .last("LIMIT 5000");
+        if (scopeOwn()) {
+            wrapper.eq(Ticket::getSubmitterId, userContext.getCurrentUserId());
+        } else if (scopeDept()) {
+            Set<Long> ids = deptScopeIds();
+            if (ids.isEmpty()) {
+                return header();
+            }
+            wrapper.in(Ticket::getSubmitterId, ids);
+        }
+        applyDateRange(wrapper, dateFrom, dateTo);
+        StringBuilder sb = new StringBuilder(header());
+        for (Ticket t : ticketMapper.selectList(wrapper)) {
+            sb.append(csv(t.getId())).append(',')
+              .append(csv(t.getTitle())).append(',')
+              .append(csv(t.getStatus())).append(',')
+              .append(csv(t.getPriority())).append(',')
+              .append(csv(t.getFaultType())).append(',')
+              .append(csv(t.getSubmitterId())).append(',')
+              .append(csv(t.getAssigneeId())).append(',')
+              .append(csv(t.getCreateTime())).append(',')
+              .append(csv(t.getUpdateTime())).append(',')
+              .append(csv(t.getAiStatus())).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String header() {
+        // 带 BOM，Excel 打开中文不乱码
+        return "\uFEFFid,title,status,priority,faultType,submitterId,assigneeId,createTime,updateTime,aiStatus\n";
+    }
+
+    /** CSV 字段转义：含逗号/引号/换行时加引号并把内部引号翻倍。 */
+    private static String csv(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String s = String.valueOf(value);
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
     public Page<TicketListItem> list(long page, long size, String status, String dateFrom, String dateTo) {
         LambdaQueryWrapper<Ticket> wrapper = Wrappers.<Ticket>lambdaQuery()
                 .select(Ticket::getId, Ticket::getTitle, Ticket::getFaultType, Ticket::getStatus,

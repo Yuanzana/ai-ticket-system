@@ -1,0 +1,26 @@
+# ============================================================
+# 后端镜像（第二阶段容器化）
+# 多阶段构建：Maven 编译 → JRE 17 运行，镜像里不含源码与构建工具。
+# 用法（在仓库根目录）：
+#   docker build -f deploy/app/Dockerfile.backend -t ticket-backend:1.0.0 .
+# ============================================================
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /build
+COPY backend/pom.xml backend/pom.xml
+# 先只拉依赖，利用镜像层缓存：源码改动不会触发重新下载依赖
+RUN mvn -f backend/pom.xml -q dependency:go-offline
+COPY backend/src backend/src
+RUN mvn -f backend/pom.xml -q -DskipTests package
+
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY --from=build /build/backend/target/ticket-backend-1.0.0.jar app.jar
+# 附件本地卷：与宿主机目录挂载（见 docker-compose.yml）
+VOLUME ["/data/attachments"]
+ENV SPRING_PROFILES_ACTIVE=prod \
+    ATTACHMENT_DIR=/data/attachments
+EXPOSE 8080 8081
+# 健康检查走管理端口（已绑 127.0.0.1，容器内用 localhost 访问）
+HEALTHCHECK --interval=20s --timeout=3s --start-period=40s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8081/actuator/health || exit 1
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]
