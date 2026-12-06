@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 # 恢复脚本（第二阶段）：从 backup.ps1 的产物还原
 #
 # 用法：
@@ -37,9 +37,16 @@ $mysqlExe = if ($env:MYSQL_EXE) { $env:MYSQL_EXE }
 $dbName = if ($env:DB_NAME) { $env:DB_NAME } else { "ticket_agent" }
 
 Write-Host "==> 恢复数据库 $dbName"
-Get-Content (Join-Path $BackupDir "db.sql") -Raw |
-    & $mysqlExe -uroot "-p$($env:MYSQL_PASSWORD)" --default-character-set=utf8mb4 $dbName
-if ($LASTEXITCODE -ne 0) { throw "数据库恢复失败（退出码 $LASTEXITCODE）" }
+$previousMysqlPwd = $env:MYSQL_PWD
+try {
+    # 不把口令放进命令行，避免通过进程列表泄露。
+    $env:MYSQL_PWD = $env:MYSQL_PASSWORD
+    Get-Content (Join-Path $BackupDir "db.sql") -Raw |
+        & $mysqlExe -uroot --default-character-set=utf8mb4 $dbName
+    if ($LASTEXITCODE -ne 0) { throw "数据库恢复失败（退出码 $LASTEXITCODE）" }
+} finally {
+    $env:MYSQL_PWD = $previousMysqlPwd
+}
 
 # 2) 附件卷
 $srcAtt = Join-Path $BackupDir "attachments"

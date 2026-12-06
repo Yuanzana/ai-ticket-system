@@ -20,11 +20,11 @@ import java.util.List;
  *
  * 每 60 秒扫描一次：
  * - QUEUED 且超过 stuck-seconds 未被消费 → 重新投递；
- * - RUNNING 且超过 running-stuck-seconds 未完成（Worker 失联）→ 退回 QUEUED 重新投递；
- * - 重试次数（ai_attempt，唯一事实源）达到 max-attempt → 置为 FAILED，避免任务永远悬挂。
+ * - RUNNING 且超过 running-stuck-seconds 未完成（Worker 失联）→ 退回 QUEUED，等待 Worker 接管 Pending 消息；
+ * - 重试次数（ai_attempt，唯一事实源）达到 max-attempt → 由 Worker 的 RETRY 回调置为 FAILED。
  *
- * 与 Worker 的分工：Worker 只负责执行与回调（DONE / FAILED / RETRY），
- * 重试计数与重新投递全部由后端完成，避免两套 attempt 互相不同步。
+ * 与 Worker 的分工：Worker 执行并回报 DONE / RETRY，最终回调失败时不 ACK；
+ * 本任务只把超时 RUNNING 退回 QUEUED，由 XAUTOCLAIM 接管原消息，避免重复投递。
  */
 @Component
 public class AnalyzeRecoveryJob {
@@ -79,6 +79,15 @@ public class AnalyzeRecoveryJob {
      * 该窗口内提交的工单会被判「分析多次失败」，晚到的真实结果反而被丢弃。
      * 现在：不碰 ai_attempt、不写 FAILED，只刷新 update_time 并重新投递；
      * 真正的失败只由 Worker 回调 RETRY 触发（TicketService.scheduleRetry 负责计数与上限）。
+     *
+     * 与 Worker XAUTOCLAIM 的分工（两者阈值接近，必须避免重复投递）：
+     * - RUNNING 超时 = 某个消费者领了消息却没 ack（进程崩溃 / 卡死）。原消息仍在 Stream 的
+     *   Pending List 里，Worker 的 XAUTOCLAIM（analyze_claim_idle_ms=240s）会接管重投。
+     *   这里**只把状态退回 QUEUED，不另外投递** —— 再投一条会让同一次失败被分析两遍，
+     *   LLM 成本翻倍且两次 DONE 回调会互相覆盖。
+     * - QUEUED 超时 = 压根没人领（Worker 全停）或消息已被 MAXLEN 裁剪丢失，
+     *   此时 XAUTOCLAIM 无从接管，由这里补投。
+     *   上一条退回 QUEUED 的工单若原消息已丢失，也会在 stuck-seconds 后由这个分支兜住。
      */
     private void recoverStuckTickets() {
         LocalDateTime now = LocalDateTime.now();
@@ -96,20 +105,27 @@ public class AnalyzeRecoveryJob {
             return;
         }
         for (Ticket t : stuck) {
+            String from = t.getAiStatus();
+            boolean wasRunning = "RUNNING".equals(from);
             int attempt = (t.getAiAttempt() == null ? 0 : t.getAiAttempt());
-            // 条件更新：只有仍在该状态才补投，避免与 Worker 的 RUNNING/DONE 回调抢写
+            // 条件更新：只有仍处于「扫描时看到的那个状态」才处理，避免与 Worker 的 RUNNING/DONE 回调抢写
             int rows = ticketMapper.update(null, Wrappers.<Ticket>lambdaUpdate()
                     .eq(Ticket::getId, t.getId())
-                    .in(Ticket::getAiStatus, "QUEUED", "RUNNING")
+                    .eq(Ticket::getAiStatus, from)
                     .set(Ticket::getAiStatus, "QUEUED")
                     .set(Ticket::getAiError, null)
                     .set(Ticket::getUpdateTime, LocalDateTime.now()));
             if (rows == 0) {
                 continue;
             }
+            if (wasRunning) {
+                // 不投递：交给 XAUTOCLAIM 接管原消息，避免同一次失败被分析两遍
+                log.info("工单 {} RUNNING 超时，退回 QUEUED 等待 XAUTOCLAIM 接管（不重复投递）", t.getId());
+                continue;
+            }
             boolean published = publisher.publish(t.getId(), t.getTitle(), t.getDescription(),
                     t.getFaultType(), attempt);
-            log.info("工单 {} 排队/分析超时，重新投递（attempt 保持 {}，不计数）queued={}",
+            log.info("工单 {} 排队超时，重新投递（attempt 保持 {}，不计数）queued={}",
                     t.getId(), attempt, published);
         }
     }

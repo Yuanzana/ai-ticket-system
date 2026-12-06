@@ -125,6 +125,7 @@ class Settings(BaseSettings):
     web_search_api_base: str = "https://api.deepseek.com"
     web_search_max_results: int = 5
     web_search_hourly_limit: int = 60  # 本进程每小时最多搜索次数（防止模型失控刷接口）
+    web_fetch_hourly_limit: int = 60   # 本进程每小时最多读网页次数（此前完全没有限额）
     web_fetch_max_chars: int = 6000    # 读网页时返回给模型的正文上限（字符）
 
     # ---------- 指标 ----------

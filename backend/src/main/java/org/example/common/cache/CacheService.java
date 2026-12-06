@@ -10,7 +10,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -100,7 +102,12 @@ public class CacheService {
     }
 
     public void delete(String key) {
-        if (!enabled || key == null) {
+        if (key == null) {
+            return;
+        }
+        // 进程内占位表同步清理：否则降级期间释放的幂等锁会残留到 TTL 结束，阻塞合法重试
+        localOccupied.remove(key);
+        if (!enabled) {
             return;
         }
         try {
@@ -138,7 +145,7 @@ public class CacheService {
         }
     }
 
-    /** SET NX。Redis 不可用时返回 true（视为获取成功），保证业务不被阻塞。 */
+    /** SET NX。Redis 不可用时退回进程内实现：同 JVM 内仍然互斥，跨实例失效。 */
     public boolean setIfAbsent(String key, String value, Duration ttl) {
         if (!enabled || key == null) {
             return true;
@@ -146,9 +153,39 @@ public class CacheService {
         try {
             return Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key, value, ttl));
         } catch (Exception e) {
-            log.debug("Redis SETNX 失败 key={}：{}", key, e.getMessage());
-            return true;
+            log.debug("Redis SETNX 失败 key={}，降级为进程内实现：{}", key, e.getMessage());
+            return localSetIfAbsent(key, ttl);
         }
+    }
+
+    // ---------- setIfAbsent 的进程内降级 ----------
+    // 旧实现 Redis 异常时直接返回 true（视为获取成功），幂等提交锁与防重复占位形同虚设：
+    // 同一次双击在 Redis 故障期间会创建两张工单。这里用进程内表兜底，单实例部署下语义完整。
+
+    private static final int LOCAL_MAX_KEYS = 20_000;
+
+    /** 进程内占位表：key -> 过期时间戳（毫秒） */
+    private final Map<String, Long> localOccupied = new ConcurrentHashMap<>();
+
+    private boolean localSetIfAbsent(String key, Duration ttl) {
+        long now = System.currentTimeMillis();
+        long expiresAt = now + Math.max(1L, ttl == null ? 600_000L : ttl.toMillis());
+        if (localOccupied.size() >= LOCAL_MAX_KEYS) {
+            localOccupied.entrySet().removeIf(en -> en.getValue() <= now);
+            if (localOccupied.size() >= LOCAL_MAX_KEYS) {
+                localOccupied.clear();
+            }
+        }
+        // compute 保证原子：仅当不存在或已过期时才占位
+        boolean[] acquired = {false};
+        localOccupied.compute(key, (k, cur) -> {
+            if (cur == null || cur <= now) {
+                acquired[0] = true;
+                return expiresAt;
+            }
+            return cur;
+        });
+        return acquired[0];
     }
 
     /** 剩余 TTL（秒）。不存在返回 -2，无 TTL 返回 -1，异常返回 -3。 */

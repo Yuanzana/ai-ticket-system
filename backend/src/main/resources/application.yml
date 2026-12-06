@@ -12,7 +12,7 @@ spring:
     url: jdbc:mysql://localhost:3306/ticket_agent?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     # 无默认值：缺失即启动失败，避免「仓库默认值被当成生产口令」。
-    # 本机开发请启用 dev profile（application-dev.yml 里有开发值），生产用环境变量注入。
+    # 本机开发请启用 dev profile（config/application-dev-local.yml 里有本机值），生产用环境变量注入。
     password: ${DB_PASSWORD}
     hikari:
       pool-name: TicketHikariPool
@@ -30,7 +30,7 @@ spring:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6380}
       # 共享实例已启用 requirepass：6380 监听 0.0.0.0，无密码时局域网可伪造/清除任务 Stream 与令牌黑名单
-      # 无默认值，缺失即启动失败；本机开发值见 application-dev.yml
+      # 无默认值，缺失即启动失败；本机开发值见 config/application-dev-local.yml
       password: ${REDIS_PASSWORD}
       database: 0
       timeout: 2s
@@ -141,7 +141,8 @@ app:
     async-enabled: true
     # 排队（QUEUED）超过该时长未被消费（秒），由补偿任务重新投递
     stuck-seconds: 120
-    # 分析中（RUNNING）超过该时长未完成（秒）视为 Worker 失联，由补偿任务重新投递
+    # 分析中（RUNNING）超过该时长未完成（秒）视为 Worker 失联，由补偿任务退回 QUEUED，
+    # 再由 Worker 的 XAUTOCLAIM 接管原 Pending 消息，不重复投递
     # 需大于单次分析最坏耗时（LLM 25s × 2 次尝试 + 检索）
     running-stuck-seconds: 300
     max-attempt: 3

@@ -108,7 +108,7 @@ services:
       # Redis 容器把 6379 映射到宿主机 6380，exporter 走宿主机端口即可跨 compose 项目访问
       REDIS_ADDR: "redis://host.docker.internal:${REDIS_HOST_PORT:-6380}"
       # 共享实例已启用 requirepass，密码与 deploy/redis/docker-compose.yml 同源
-      REDIS_PASSWORD: "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}"
       REDIS_EXPORTER_CHECK_SINGLE_KEY_DB: "false"
     ports:
       - "127.0.0.1:9121:9121"
@@ -122,7 +122,7 @@ services:
     environment:
       # Agent 独占实例（带密码），密码与 deploy/redis/docker-compose.yml 同源
       REDIS_ADDR: "redis://host.docker.internal:6381"
-      REDIS_PASSWORD: "${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}"
+      REDIS_PASSWORD: "${AGENT_REDIS_PASSWORD:?请设置 AGENT_REDIS_PASSWORD}"
       REDIS_EXPORTER_CHECK_SINGLE_KEY_DB: "false"
     ports:
       - "127.0.0.1:9122:9121"

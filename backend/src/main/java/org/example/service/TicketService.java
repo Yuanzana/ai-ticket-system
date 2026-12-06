@@ -23,6 +23,7 @@ import org.example.entity.TicketLog;
 import org.example.entity.TicketStateMachine;
 import org.example.mapper.TicketLogMapper;
 import org.example.mapper.TicketMapper;
+import org.example.mapper.UserMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
@@ -83,6 +84,9 @@ public class TicketService {
 
     @Autowired
     private TicketLogMapper ticketLogMapper;
+
+    @Autowired
+    private UserMapper userMapper;
 
     @Autowired
     private AgentClient agentClient;
@@ -432,8 +436,8 @@ public class TicketService {
         }
         LambdaQueryWrapper<Ticket> wrapper = Wrappers.<Ticket>lambdaQuery()
                 .select(Ticket::getId, Ticket::getTitle, Ticket::getFaultType, Ticket::getStatus,
-                        Ticket::getPriority, Ticket::getAiStatus, Ticket::getSubmitterId,
-                        Ticket::getCreateTime)
+                        Ticket::getPriority, Ticket::getSlaBreached, Ticket::getAiStatus,
+                        Ticket::getSubmitterId, Ticket::getCreateTime)
                 // {0} 由 MyBatis-Plus 做参数绑定，避免把用户输入拼进 SQL
                 .apply("MATCH(title, description) AGAINST({0} IN NATURAL LANGUAGE MODE)", keyword.trim())
                 .orderByDesc(Ticket::getCreateTime);
@@ -453,42 +457,14 @@ public class TicketService {
     }
 
     /**
-     * 批量操作（第二阶段，仅管理员）：逐条复用 update()，因此状态机、乐观锁、审计、通知
-     * 与单条操作完全一致；单条失败不影响其它条目，逐条返回结果供前端提示。
+     * 批量操作（第二阶段，仅管理员）：已拆分到 {@link TicketBatchService}。
+     *
+     * 拆分原因：批量逐条调用本类的 update()，而 update 标注了 @Transactional。
+     * 若批量方法留在本类内部并用 this.update(...) 自调用，调用不经过 Spring AOP 代理，
+     * 事务注解会完全失效（状态更新与 ticket_log 流水不在同一事务）。
+     * 独立成 Bean 后跨 Bean 调用才会走代理，单条各自成事务。
      */
-    public List<Map<String, Object>> batchUpdate(List<Long> ids, String status, Long assigneeId) {
-        if (!TicketUpdatePolicy.isAdmin(userContext.getCurrentRole())) {
-            throw new BusinessException(403, "仅管理员可批量操作");
-        }
-        if (ids == null || ids.isEmpty()) {
-            throw BusinessException.badRequest("未选择工单");
-        }
-        if (ids.size() > 200) {
-            throw BusinessException.badRequest("单次最多批量处理 200 条");
-        }
-        List<Map<String, Object>> results = new ArrayList<>();
-        for (Long id : ids) {
-            Map<String, Object> row = new HashMap<>();
-            row.put("id", id);
-            try {
-                org.example.dto.TicketUpdateRequest req = new org.example.dto.TicketUpdateRequest();
-                req.setStatus(status);
-                req.setAssigneeId(assigneeId);
-                update(id, req);
-                row.put("success", true);
-            } catch (BusinessException e) {
-                row.put("success", false);
-                row.put("message", e.getMessage());
-            } catch (Exception e) {
-                row.put("success", false);
-                row.put("message", "处理失败");
-            }
-            results.add(row);
-        }
-        return results;
-    }
-
-    /** 导出 CSV（第二阶段）：同样受数据范围约束，最多 5000 行，避免把整库拉下来。 */
+    /** CSV 导出（第二阶段）：同样受数据范围约束，最多 5000 行，避免把整库拉下来。 */
     public String exportCsv(String status, String dateFrom, String dateTo) {
         LambdaQueryWrapper<Ticket> wrapper = Wrappers.<Ticket>lambdaQuery()
                 .select(Ticket::getId, Ticket::getTitle, Ticket::getStatus, Ticket::getPriority,
@@ -543,8 +519,8 @@ public class TicketService {
     public Page<TicketListItem> list(long page, long size, String status, String dateFrom, String dateTo) {
         LambdaQueryWrapper<Ticket> wrapper = Wrappers.<Ticket>lambdaQuery()
                 .select(Ticket::getId, Ticket::getTitle, Ticket::getFaultType, Ticket::getStatus,
-                        Ticket::getPriority, Ticket::getAiStatus, Ticket::getSubmitterId,
-                        Ticket::getCreateTime)
+                        Ticket::getPriority, Ticket::getSlaBreached, Ticket::getAiStatus,
+                        Ticket::getSubmitterId, Ticket::getCreateTime)
                 .eq(status != null && !status.isBlank(), Ticket::getStatus, status)
                 .orderByDesc(Ticket::getCreateTime);
         if (scopeOwn()) {
@@ -585,14 +561,20 @@ public class TicketService {
 
     /**
      * 相似工单可见性过滤：Milvus 的相似检索是全局的，会把**别人**的工单塞进 this 工单的
-     * 「相似历史工单」，违反 data-scope=own。这里按 submitter_id 做读取侧二次过滤。
+     * 「相似历史工单」，违反数据范围。这里按 submitter_id 做读取侧二次过滤。
+     *
+     * 过滤口径与列表/详情完全一致：
+     * - data-scope=own（默认）：非管理员只看自己提交的；
+     * - data-scope=dept：非管理员只看本部门 + 下级部门内用户提交的；
+     * - 管理员 / data-scope=all：不过滤。
      *
      * 为什么放在读取侧而不是写缓存前：缓存按工单 ID 存一份，如果按用户过滤后写缓存，
      * 管理员先访问就会把「未过滤」的结果留给员工（反之亦然）。读取侧过滤对两种角色都正确。
-     * 管理员（或 data-scope=all）不做过滤。
      */
     private TicketResponse maskSimilar(TicketResponse resp) {
-        if (!scopeOwn()) {
+        boolean own = scopeOwn();
+        boolean dept = !own && scopeDept();
+        if (!own && !dept) {
             return resp;
         }
         String raw = resp.getSimilarTickets();
@@ -601,7 +583,11 @@ public class TicketService {
         }
         try {
             JsonNode root = objectMapper.readTree(raw);
-            if (!root.isArray() || root.isEmpty()) {
+            if (!root.isArray()) {
+                resp.setSimilarTickets("[]");
+                return resp;
+            }
+            if (root.isEmpty()) {
                 return resp;
             }
             List<Long> ids = new ArrayList<>();
@@ -612,19 +598,26 @@ public class TicketService {
                 }
             }
             if (ids.isEmpty()) {
+                resp.setSimilarTickets("[]");
                 return resp;
             }
+            // dept 模式下可见提交人集合；为空表示什么都看不到（用户未分配部门），此时全部过滤掉
+            Set<Long> deptIds = dept ? deptScopeIds() : null;
             Long uid = userContext.getCurrentUserId();
-            Set<Long> mine = ticketMapper.selectBatchIds(ids).stream()
-                    .filter(t -> Objects.equals(t.getSubmitterId(), uid))
+            // 只取 id + submitter_id：相似工单的 description / ai_suggestion / similar_tickets 都是 TEXT，
+            // 用 selectBatchIds 会把这些大字段整列拉回内存，而这里只需要判断归属。
+            Set<Long> visible = ticketMapper.selectList(Wrappers.<Ticket>lambdaQuery()
+                            .select(Ticket::getId, Ticket::getSubmitterId)
+                            .in(Ticket::getId, ids)).stream()
+                    .filter(t -> dept
+                            ? deptIds.contains(t.getSubmitterId())
+                            : Objects.equals(t.getSubmitterId(), uid))
                     .map(Ticket::getId)
                     .collect(Collectors.toSet());
-            if (mine.size() == ids.size()) {
-                return resp;
-            }
+            // 始终按白名单重建：格式异常或重复 ID 也不能让原始条目绕过过滤。
             ArrayNode kept = objectMapper.createArrayNode();
             for (JsonNode item : root) {
-                if (mine.contains(item.path("id").asLong(0L))) {
+                if (visible.contains(item.path("id").asLong(0L))) {
                     kept.add(item);
                 }
             }
@@ -688,6 +681,12 @@ public class TicketService {
         String faultType = normalizeFaultType(req.getFaultType());
         if (req.getFaultType() != null && !req.getFaultType().isBlank() && faultType == null) {
             throw BusinessException.badRequest("非法故障类型：" + req.getFaultType());
+        }
+        // 处理人必须真实存在：否则可以把工单指派给不存在的用户 ID，
+        // 通知会发给无效用户，且工单永远停在「已指派但无人处理」的状态。
+        // （不限制角色：当前只有 admin/employee 两种，指派给谁属于业务策略而非权限问题。）
+        if (req.getAssigneeId() != null && userMapper.selectById(req.getAssigneeId()) == null) {
+            throw BusinessException.badRequest("处理人不存在：" + req.getAssigneeId());
         }
         String resolution = req.getResolution() == null || req.getResolution().isBlank()
                 ? null : req.getResolution().trim();

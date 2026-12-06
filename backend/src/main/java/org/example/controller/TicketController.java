@@ -9,6 +9,7 @@ import org.example.dto.TicketListItem;
 import org.example.dto.TicketResponse;
 import org.example.dto.TicketSubmitRequest;
 import org.example.dto.TicketUpdateRequest;
+import org.example.service.TicketBatchService;
 import org.example.service.TicketService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,6 +42,9 @@ public class TicketController {
 
     @Autowired
     private TicketService ticketService;
+
+    @Autowired
+    private TicketBatchService ticketBatchService;
 
     /**
      * 提交工单。
@@ -126,7 +130,7 @@ public class TicketController {
                 .collect(java.util.stream.Collectors.toList());
         String status = body.get("status") == null ? null : String.valueOf(body.get("status"));
         Long assigneeId = body.get("assigneeId") == null ? null : Long.valueOf(String.valueOf(body.get("assigneeId")));
-        return Result.success(ticketService.batchUpdate(ids, status, assigneeId));
+        return Result.success(ticketBatchService.batchUpdate(ids, status, assigneeId));
     }
 
     /** 导出 CSV（第二阶段）：需要 ticket:export 权限；文件名带日期，便于归档。 */

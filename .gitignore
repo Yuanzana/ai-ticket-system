@@ -28,6 +28,9 @@ agent/app/models/**/*.safetensors
 agent/.env
 !.env.example
 !agent/.env.example
+# 本机开发密钥（由 config/application-dev-local.yml.example 复制而来，不入库）
+backend/config/application-dev-local.yml
+!backend/config/application-dev-local.yml.example
 
 # ---- IDE / 系统 ----
 .idea/

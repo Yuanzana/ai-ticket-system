@@ -174,7 +174,7 @@ public class AgentClient {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private Map<String, Object> exchange(RestTemplate template, HttpMethod method, String path,
                                          Map<String, Object> body, boolean countFailure) {
-        if (!circuitBreaker.allowRequest()) {
+        if (!circuitBreaker.allowRequest(countFailure)) {
             log.debug("Agent 熔断打开中，跳过调用 {}", path);
             return null;
         }
@@ -189,7 +189,7 @@ public class AgentClient {
             }
             ResponseEntity<Map> resp = template.exchange(
                     baseUrl + path, method, new HttpEntity<>(body, headers), Map.class);
-            circuitBreaker.recordSuccess();
+            circuitBreaker.recordSuccess(countFailure);
 
             long cost = System.currentTimeMillis() - start;
             if (cost >= SLOW_CALL_MILLIS) {
@@ -202,6 +202,9 @@ public class AgentClient {
             // 4xx：请求本身有问题（参数非法 / 内部令牌不匹配），不是 Agent 故障，不计入熔断
             log.warn("Agent 拒绝请求 path={} status={} body={}",
                     path, e.getStatusCode().value(), truncate(e.getResponseBodyAsString(), 300));
+            if (countFailure) {
+                circuitBreaker.recordRejected();
+            }
             return null;
         } catch (Exception e) {
             if (countFailure) {

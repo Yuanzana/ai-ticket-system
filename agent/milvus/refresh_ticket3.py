@@ -1,5 +1,6 @@
 # 一次性脚本：刷新工单 #3 的 AI 分析（其提交时 Milvus 尚在启动窗口，similar 为空）
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,9 +25,15 @@ sql = (
     + "', ai_suggestion='" + sug
     + "', similar_tickets='" + sim + "' WHERE id=3;"
 )
+mysql_password = os.environ.get("MYSQL_PASSWORD")
+if not mysql_password:
+    raise SystemExit("请设置 MYSQL_PASSWORD 环境变量")
+mysql_env = os.environ.copy()
+mysql_env["MYSQL_PWD"] = mysql_password
 p = subprocess.run(
-    [r"D:\MySQL\MySQL Server 8.0\bin\mysql.exe", "-uroot", "-pchange-me",
+    [r"D:\MySQL\MySQL Server 8.0\bin\mysql.exe", "-uroot",
      "--default-character-set=utf8mb4", "-e", sql],
-    capture_output=True, text=True,
+    capture_output=True, text=True, env=mysql_env,
 )
 print("DB更新:", "OK" if p.returncode == 0 else p.stderr)
+sys.exit(p.returncode)

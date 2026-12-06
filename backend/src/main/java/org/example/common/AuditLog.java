@@ -26,4 +26,13 @@ public @interface AuditLog {
 
     /** 从返回值取对象 ID（用于「创建」类接口，ID 只有返回后才知道） */
     boolean idFromResult() default false;
+
+    /**
+     * 是否记录参数摘要，默认 true。
+     *
+     * 摘要会经过 {@link AuditAspect} 的敏感字段脱敏（password / token / secret 等键名替换为 ***）。
+     * 但如果某个接口把敏感值作为**裸参数**传进来（没有键名可匹配，例如 {@code foo(String password)}），
+     * 脱敏就识别不出来 —— 这种接口必须显式设 {@code params = false}，只审计动作与结果。
+     */
+    boolean params() default true;
 }

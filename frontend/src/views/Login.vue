@@ -4,7 +4,7 @@
   企业后台上线页的职责是「让用户确认自己在正确的系统里」，不是品牌展示：
   - 左侧深色底 + 纯文字承载产品定位与能力清单，不用插画与渐变；
   - 右侧表单留白充足，标签顶对齐、必填星号、回车提交、错误就地提示；
-  - 演示账号仅在开发构建显示，生产构建不出现任何凭据暗示。
+  - 演示账号以可点击列表展示，点击仅填充表单，不改变校验与提交逻辑。
 -->
 <template>
   <div class="login">
@@ -61,10 +61,27 @@
           </el-button>
         </el-form>
 
-        <!-- 仅开发环境提示演示账号；生产构建不渲染 -->
-        <p v-if="isDev" class="form-side__tip">
-          演示账号：employee / 123456 · 管理员 admin / admin123
-        </p>
+        <!-- 演示账号：点击仅填充上方表单，不自动提交 -->
+        <section class="demo-accounts" aria-label="演示账号列表">
+          <div class="demo-accounts__header">
+            <span>演示账号</span>
+            <span class="demo-accounts__hint">点击即可填入</span>
+          </div>
+          <button
+            v-for="account in demoAccounts"
+            :key="account.username"
+            type="button"
+            class="demo-account"
+            :disabled="loading"
+            @click="fillDemoAccount(account)"
+          >
+            <span class="demo-account__main">
+              <span class="demo-account__name">{{ account.username }}</span>
+              <span class="demo-account__password">密码：{{ account.password }}</span>
+            </span>
+            <span class="demo-account__role">{{ account.roleLabel }}</span>
+          </button>
+        </section>
       </section>
     </div>
   </div>
@@ -86,6 +103,19 @@ const form = ref({
   username: isDev ? 'employee' : '',
   password: isDev ? '123456' : ''
 })
+
+const demoAccounts = [
+  { username: 'employee', password: '123456', roleLabel: '员工' },
+  { username: 'employee2', password: '123456', roleLabel: '员工' },
+  { username: 'admin', password: 'admin123', roleLabel: '管理员' }
+]
+
+// 只填充表单并清除旧校验提示，登录仍由用户点击上方按钮触发。
+const fillDemoAccount = (account) => {
+  form.value.username = account.username
+  form.value.password = account.password
+  formRef.value?.clearValidate(['username', 'password'])
+}
 
 // 必填校验交给 el-form：错误就地显示在输入框下方，不再弹全局提示
 const rules = {
@@ -121,7 +151,7 @@ const onLogin = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 100vh;
+  min-height: 100vh;
   padding: var(--spacing-xl);
   background: var(--bg-layout);
 }
@@ -237,11 +267,76 @@ const onLogin = async () => {
   margin-top: var(--spacing-sm);
 }
 
-.form-side__tip {
-  margin: var(--spacing-lg) 0 0;
+.demo-accounts {
+  margin-top: var(--spacing-xl);
+  padding-top: var(--spacing-lg);
+  border-top: 1px solid var(--border-split);
+}
+
+.demo-accounts__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--spacing-sm);
   font-size: var(--text-caption);
-  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.demo-accounts__hint {
   color: var(--text-tertiary);
+}
+
+.demo-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: var(--spacing-sm);
+  padding: 10px 12px;
+  border: 1px solid var(--border-split);
+  border-radius: var(--radius-control);
+  background: var(--bg-container);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.demo-account:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-info-bg);
+}
+
+.demo-account:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.demo-account__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.demo-account__name {
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.demo-account__password {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.demo-account__role {
+  flex-shrink: 0;
+  margin-left: var(--spacing-sm);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-info-bg);
+  color: var(--color-primary);
+  font-size: var(--text-caption);
 }
 
 @media (max-width: 680px) {

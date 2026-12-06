@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -25,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -36,13 +38,30 @@ import java.util.stream.Collectors;
  * 接口层用 storagePath 抽象，后续换 MinIO/OSS 只需替换读写实现。
  * 安全要点：
  * - 文件名不参与路径拼接（用 UUID 重命名），杜绝 ../ 路径穿越；
- * - 类型走白名单（图片/PDF/文本/压缩包），不信任客户端声明的 content-type；
- * - 下载必须先过工单可读性校验（复用 TicketService.detail）。
+ * - 类型走白名单（图片/PDF/文本/压缩包），**并且**用魔数校验真实内容：
+ *   MultipartFile.getContentType() 是客户端自己填的，声明 image/png 的 .exe 也能落盘，
+ *   所以必须再核对文件头字节与扩展名；
+ * - 下载必须先过工单可读性校验（复用 TicketService.detail），并强制 attachment 附件下载 + nosniff。
  */
 @Service
 public class AttachmentService {
 
     private static final Logger log = LoggerFactory.getLogger(AttachmentService.class);
+
+    /** 文件头嗅探长度：足够覆盖所有白名单类型的魔数与文本判空 */
+    private static final int SNIFF_BYTES = 8192;
+
+    /** 各类型允许的扩展名（缺扩展名时放行，存储名退化为纯 UUID，同样安全） */
+    private static final Map<String, Set<String>> ALLOWED_EXT = Map.of(
+            "image/png", Set.of(".png"),
+            "image/jpeg", Set.of(".jpg", ".jpeg"),
+            "image/gif", Set.of(".gif"),
+            "image/webp", Set.of(".webp"),
+            "application/pdf", Set.of(".pdf"),
+            "text/plain", Set.of(".txt", ".log", ".md", ".csv", ".json", ".xml",
+                    ".yaml", ".yml", ".ini", ".conf", ".text"),
+            "application/zip", Set.of(".zip"),
+            "application/x-zip-compressed", Set.of(".zip"));
 
     @Autowired
     private TicketAttachmentMapper attachmentMapper;
@@ -83,6 +102,10 @@ public class AttachmentService {
                 ext = "";
             }
         }
+        // 扩展名必须与声明类型匹配：否则「声明 image/png 的 evil.exe」会落盘成 <uuid>.exe
+        if (!ext.isEmpty() && !ALLOWED_EXT.getOrDefault(contentType, Set.of()).contains(ext)) {
+            throw BusinessException.badRequest("文件扩展名 " + ext + " 与声明的类型 " + contentType + " 不匹配");
+        }
         String relative = LocalDate.now().toString().replace("-", "/") + "/" + UUID.randomUUID() + ext;
         // 必须先取绝对路径：MultipartFile.transferTo(相对路径) 会以 Tomcat 的临时工作目录为基准，
         // 与 createDirectories 用的进程工作目录不一致，结果是「目录建好了、文件写不进去」
@@ -92,10 +115,16 @@ public class AttachmentService {
             // 理论上 UUID 拼不出越界路径，这里是防御性断言
             throw BusinessException.badRequest("非法存储路径");
         }
-        try {
+        try (java.io.InputStream in = file.getInputStream()) {
+            // 先读文件头做魔数校验，通过后再落盘：避免「先写后校验」留下可被下载的伪装文件
+            byte[] head = in.readNBytes(SNIFF_BYTES);
+            if (!magicMatches(contentType, head)) {
+                throw BusinessException.badRequest("文件内容与声明的类型不符：" + contentType);
+            }
             Files.createDirectories(target.getParent());
-            try (java.io.InputStream in = file.getInputStream()) {
-                Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try (java.io.OutputStream out = Files.newOutputStream(target)) {
+                out.write(head);
+                in.transferTo(out);
             }
         } catch (IOException e) {
             log.error("附件写入失败 ticket={} file={}", ticketId, original, e);
@@ -110,8 +139,73 @@ public class AttachmentService {
         a.setStoragePath(relative);
         a.setUploaderId(uploaderId);
         a.setCreateTime(LocalDateTime.now());
-        attachmentMapper.insert(a);
+        try {
+            attachmentMapper.insert(a);
+        } catch (RuntimeException e) {
+            // DB 落库失败时清理已写入的文件，避免形成无法下载的孤儿附件。
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException cleanupError) {
+                e.addSuppressed(cleanupError);
+                log.warn("附件 DB 落库失败后文件清理失败 path={}：{}", relative, cleanupError.getMessage());
+            }
+            throw e;
+        }
         return toResponse(a);
+    }
+
+    /**
+     * 文件头魔数校验：客户端声明的 content-type 不可信，必须核对真实字节。
+     * 白名单外的类型一律拒绝（调用方已先做过 content-type 白名单过滤，这里是第二道）。
+     */
+    private static boolean magicMatches(String contentType, byte[] head) {
+        if (head == null || head.length == 0) {
+            return false;
+        }
+        switch (contentType) {
+            case "image/png":
+                return startsWith(head, new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
+            case "image/jpeg":
+                return startsWith(head, new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
+            case "image/gif":
+                return startsWith(head, ascii("GIF8"));
+            case "image/webp":
+                // RIFF....WEBP：前 4 字节与第 8~11 字节都要核对
+                return head.length >= 12 && startsWith(head, ascii("RIFF"))
+                        && head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P';
+            case "application/pdf":
+                return startsWith(head, ascii("%PDF-"));
+            case "application/zip":
+            case "application/x-zip-compressed":
+                // PK\x03\x04 / PK\x05\x06 / PK\x07\x08，统一看前两字节
+                return (head[0] & 0xFF) == 0x50 && (head[1] & 0xFF) == 0x4B;
+            case "text/plain":
+                // 文本没有魔数：要求文件头不含 NUL 字节，排除「把二进制伪装成 text/plain」
+                for (byte b : head) {
+                    if (b == 0) {
+                        return false;
+                    }
+                }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static byte[] ascii(String s) {
+        return s.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static boolean startsWith(byte[] data, byte[] prefix) {
+        if (data.length < prefix.length) {
+            return false;
+        }
+        for (int i = 0; i < prefix.length; i++) {
+            if (data[i] != prefix[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public List<AttachmentResponse> list(Long ticketId) {

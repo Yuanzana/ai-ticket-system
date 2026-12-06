@@ -6,7 +6,7 @@
 #
 # 前置：Docker 中 ticket-redis(6380)、milvus-standalone(19530) 已运行（docker compose up -d）；
 #       Nginx(80) / Prometheus(9090) 若在运行会额外验收，不在运行则记 SKIP。
-# 可选环境变量：MYSQL_EXE、MYSQL_PASSWORD、DB_NAME（默认 ticket_agent）、SKIP_PACKAGE=1（跳过 mvn package）
+# 必填环境变量：MYSQL_PASSWORD、REDIS_PASSWORD；可选：MYSQL_EXE、DB_NAME（默认 ticket_agent）、SKIP_PACKAGE=1
 # 行为：启动后端 jar / Agent API / Agent Worker → 执行断言 → 停止应用进程（容器保持运行）
 # 退出码：0 全部通过；1 存在失败项
 # ============================================================
@@ -21,8 +21,12 @@ $agentBase  = "http://localhost:8000"
 $nginxBase  = "http://localhost"
 $promBase   = "http://localhost:9090"
 $redisName  = "ticket-redis"
-# 共享 Redis 已启用 requirepass：优先环境变量，缺省与 compose / application.yml 的开发默认值一致
-$redisPwd   = if ($env:REDIS_PASSWORD) { $env:REDIS_PASSWORD } else { "REDACTED-ROTATED-SECRET" }
+# 共享 Redis 已启用 requirepass：口令必须显式注入，不能在脚本里保留历史默认值
+if (-not $env:REDIS_PASSWORD) {
+    Write-Host "缺少 REDIS_PASSWORD 环境变量。用法：`$env:REDIS_PASSWORD='***'; .\scripts\final-acceptance.ps1"
+    exit 1
+}
+$redisPwd   = $env:REDIS_PASSWORD
 $mysqlExe   = if ($env:MYSQL_EXE) { $env:MYSQL_EXE } else { "D:\MySQL\MySQL Server 8.0\bin\mysql.exe" }
 # 脚本不保存任何口令：MySQL 口令必须由环境变量提供
 $mysqlPwd   = $env:MYSQL_PASSWORD
@@ -38,8 +42,10 @@ $internalToken = $env:INTERNAL_TOKEN
 if (-not $internalToken) {
     $envFile = Join-Path $agentDir ".env"
     if (Test-Path $envFile) {
+        # 必须显式 -Encoding UTF8：.env 是无 BOM 的 UTF8，PowerShell 5.1 默认按系统 ANSI(GBK) 读，
+        # 中文注释的尾字节会把换行符一起吞掉，导致 (?m)^ 锚点在 INTERNAL_TOKEN 前失效（A14 恒为 -1）。
         # 用 -Raw 整读再正则：逐行 Where-Object 在部分编码/换行下取不到值（A14 曾因此恒为 -1）
-        $envText = Get-Content $envFile -Raw -ErrorAction SilentlyContinue
+        $envText = Get-Content $envFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
         if ($envText -and $envText -match '(?m)^\s*INTERNAL_TOKEN\s*=\s*(\S+)') {
             $internalToken = $Matches[1].Trim()
         }
@@ -97,13 +103,32 @@ function Login($user, $pwd) {
     return Api "POST" "/user/login" $null @{ username = $user; password = $pwd }
 }
 
+function Login-RateKey([string]$scope, [string]$username) {
+    # 与 UserService 一致：对用户名做 SHA-256 后再作为 Redis key。
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [System.BitConverter]::ToString(
+            $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($username))
+        ).Replace("-", "").ToLowerInvariant()
+        return "ticket:rl:login:${scope}:$hash"
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 function Redis-Cmd([string[]]$cmd) {
     # -a 传密码 + --no-auth-warning 抑制 "Using a password" 警告
     return (& docker exec $redisName redis-cli -a $redisPwd --no-auth-warning @cmd) 2>$null
 }
 
 function Sql($sql) {
-    return (& $mysqlExe -uroot "-p$mysqlPwd" -D $dbName -N -e $sql) 2>$null
+    $previousMysqlPwd = $env:MYSQL_PWD
+    try {
+        $env:MYSQL_PWD = $mysqlPwd
+        return (& $mysqlExe -uroot -D $dbName -N -e $sql) 2>$null
+    } finally {
+        $env:MYSQL_PWD = $previousMysqlPwd
+    }
 }
 
 function Port-Listening($port) {
@@ -171,10 +196,14 @@ if (-not $ready) {
 }
 
 # 清理限流计数，避免历史调用影响断言（对话限流 20 次/小时，验收会消耗 2 次）
+# 限流器已改为滑动窗口（Redis ZSET）+ 按维度拆键，每个键还有一个 :seq 伴随键，都要一起删
 @(
-    "ticket:rl:login:employee", "ticket:rl:login:employee2", "ticket:rl:login:admin",
+    # 登录：账号维度只统计失败；不存在的账号走 ghost 独立键；另有 IP 维度
+    (Login-RateKey "user" "employee"), (Login-RateKey "user" "employee2"), (Login-RateKey "user" "admin"),
+    (Login-RateKey "ghost" "employee"), (Login-RateKey "ghost" "employee2"), (Login-RateKey "ghost" "admin"),
+    "ticket:rl:login:ip:127.0.0.1", "ticket:rl:login:ip:::1", "ticket:rl:login:ip:unknown",
     "ticket:rl:submit:1", "ticket:rl:submit:2", "ticket:rl:chat:1"
-) | ForEach-Object { Redis-Cmd @("DEL", $_) | Out-Null }
+) | ForEach-Object { Redis-Cmd @("DEL", $_, "$($_):seq") | Out-Null }
 
 Write-Host "=== 2. 健康检查与认证 ==="
 # 管理端点在独立端口 8081，不再经 /api 暴露
@@ -285,12 +314,18 @@ Add-Check "A9b" "提交人确认关闭" ($resolved -eq 200 -and $confirmClose -e
     "adminResolve=$resolved submitterClose=$confirmClose finalStatus=$($od3.data.status)"
 
 Write-Host "=== 7. 限流 ==="
-Redis-Cmd @("SET", "ticket:rl:login:employee2", "5", "EX", "60") | Out-Null
+# 限流器已改为滑动窗口（Redis ZSET：score=毫秒时间戳，member 唯一），
+# 旧的「SET 字符串计数器」预置方式对 ZSET 无效（Lua 会 WRONGTYPE → 降级进程内计数 → 断言失败）。
+$nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+# 登录账号维度：只统计失败，上限 10 次/15min → 预置 10 条即触发 429（即使密码正确也会被拦）
+$employee2RateKey = Login-RateKey "user" "employee2"
+1..10 | ForEach-Object { Redis-Cmd @("ZADD", $employee2RateKey, "$nowMs", "seed-$_") | Out-Null }
 $loginLimited = Status-Of { Login "employee2" "123456" }
-Redis-Cmd @("DEL", "ticket:rl:login:employee2") | Out-Null
-Redis-Cmd @("SET", "ticket:rl:submit:2", "10", "EX", "60") | Out-Null
+Redis-Cmd @("DEL", $employee2RateKey, "$($employee2RateKey):seq") | Out-Null
+# 提交维度：上限 10 次/1min
+1..10 | ForEach-Object { Redis-Cmd @("ZADD", "ticket:rl:submit:2", "$nowMs", "seed-$_") | Out-Null }
 $submitLimited = Status-Of { Api "POST" "/ticket" $emp2Token @{ title = "限流-$unique"; description = "不应被创建" } $null }
-Redis-Cmd @("DEL", "ticket:rl:submit:2") | Out-Null
+Redis-Cmd @("DEL", "ticket:rl:submit:2", "ticket:rl:submit:2:seq") | Out-Null
 Add-Check "A10" "登录与提交限流" ($loginLimited -eq 429 -and $submitLimited -eq 429) `
     "login=$loginLimited submit=$submitLimited"
 

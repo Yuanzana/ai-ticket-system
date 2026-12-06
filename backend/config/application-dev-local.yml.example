@@ -1,0 +1,27 @@
+# ============================================================
+# 本机开发密钥（模板）—— 复制为 application-dev-local.yml 后填入本机真实值
+#
+#   cp config/application-dev-local.yml.example config/application-dev-local.yml
+#
+# application-dev-local.yml 已被 .gitignore 排除，不会进版本库。
+# 这里只放**本机开发**用的值；生产环境必须用环境变量注入，且禁止启用 dev profile。
+#
+# 生成随机值：
+#   python -c "import secrets;print(secrets.token_hex(32))"
+# ============================================================
+spring:
+  datasource:
+    # 本机 MySQL 的 root 口令（不要用 123456 之类的弱口令，SecretGuard 会拦）
+    password: "change-me-local-db-password"
+  data:
+    redis:
+      # 必须与 deploy/redis 的 requirepass 一致
+      password: "change-me-local-redis-password"
+
+app:
+  # 后端 ↔ Agent 服务间令牌，必须与 agent/.env 的 INTERNAL_TOKEN 完全一致
+  internal-token: "change-me-local-internal-token-at-least-32-chars"
+
+sa-token:
+  # JWT 签名密钥，至少 32 字符
+  jwt-secret-key: "change-me-local-jwt-secret-at-least-32-chars"

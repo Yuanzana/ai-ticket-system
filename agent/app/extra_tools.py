@@ -216,13 +216,15 @@ def sql_readonly_query(sql: str) -> str:
 # 3. 联网搜索 / 读网页（DeepSeek Search & Fetch）
 # ============================================================
 _search_times: deque[float] = deque()
+_fetch_times: deque[float] = deque()
 
 
-def _search_budget_exceeded(limit: int) -> bool:
+def _budget_exceeded(times: deque[float], limit: int) -> bool:
+    """滑动窗口预算判定：剔除一小时前的记录后，看是否已达上限。"""
     now = time.time()
-    while _search_times and now - _search_times[0] > 3600:
-        _search_times.popleft()
-    return len(_search_times) >= limit
+    while times and now - times[0] > 3600:
+        times.popleft()
+    return len(times) >= limit
 
 
 def _deepseek_headers(settings) -> dict:
@@ -240,7 +242,7 @@ def web_search(query: str, count: int = 5) -> str:
     query = (query or "").strip()[:128]
     if not query:
         return json.dumps({"success": False, "message": "搜索关键词为空"}, ensure_ascii=False)
-    if _search_budget_exceeded(settings.web_search_hourly_limit):
+    if _budget_exceeded(_search_times, settings.web_search_hourly_limit):
         return json.dumps({"success": False, "message": "联网搜索已达本小时上限，请稍后再试"}, ensure_ascii=False)
     count = max(1, min(int(count or settings.web_search_max_results), settings.web_search_max_results, 10))
     try:
@@ -276,12 +278,17 @@ def web_fetch(url: str) -> str:
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         return json.dumps({"success": False, "message": "只支持 http/https 链接"}, ensure_ascii=False)
+    # 与 web_search 一样受每小时预算约束：此前 web_fetch 完全没有限额，
+    # 模型陷入「搜索→读取→再搜索」循环时会把按次计费的接口刷爆。
+    if _budget_exceeded(_fetch_times, settings.web_fetch_hourly_limit):
+        return json.dumps({"success": False, "message": "网页读取已达本小时上限，请稍后再试"}, ensure_ascii=False)
     try:
         resp = requests.post(
             f"{settings.web_search_api_base.rstrip('/')}/v1/tools/fetch",
             headers=_deepseek_headers(settings), json={"url": url[:8192]}, timeout=20,
         )
         resp.raise_for_status()
+        _fetch_times.append(time.time())
         page = resp.json()
         content = (page.get("content") or "")[: settings.web_fetch_max_chars]
         if not content:

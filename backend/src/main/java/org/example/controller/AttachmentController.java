@@ -59,6 +59,8 @@ public class AttachmentController {
                 .filename(d.meta().getFilename(), StandardCharsets.UTF_8).build();
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                // 禁止浏览器嗅探内容类型：即使文件被伪装成图片，也不允许按 HTML/脚本解析
+                .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(
                         d.meta().getContentType() == null ? "application/octet-stream" : d.meta().getContentType()))
                 .body(d.resource());

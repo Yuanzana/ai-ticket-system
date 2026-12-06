@@ -5,7 +5,7 @@
 #                           淘汰策略 volatile-lru：只淘汰带 TTL 的缓存键，无 TTL 的 Stream 与黑名单不会被淘汰
 # 2) agent-redis   :6381  Agent 独占 —— 对话记忆 / 分析结果缓存 / RAG 缓存
 #                           淘汰策略 noeviction：记忆与结果不允许被静默淘汰，靠 TTL 自然过期；内存满时写入报错（可观测）
-#                           带 requirepass，密码来自 AGENT_REDIS_PASSWORD（默认值仅用于开发）
+#                           带 requirepass，密码来自 AGENT_REDIS_PASSWORD（必须显式设置）
 #                           后端不连这个实例；Agent 通过 .env 的 AGENT_REDIS_URL 连接
 #
 # 为什么 6380 而不是 6379：本机 6379 已被一个 Redis 3.2（不支持 XADD/Stream）占用。
@@ -19,8 +19,8 @@ services:
     container_name: ticket-redis
     environment:
       # 访问密码：6380 是宿主机端口映射（监听 0.0.0.0），无密码等于把「令牌黑名单 / 限流计数 /
-      # AI 任务 Stream」交给整个局域网。默认值仅用于本机开发，生产请通过环境变量覆盖。
-      REDIS_PASSWORD: "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
+      # AI 任务 Stream」交给整个局域网。口令必须显式注入，缺失时拒绝启动。
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}"
     command:
       - redis-server
       - --appendonly
@@ -33,7 +33,7 @@ services:
       - --maxmemory-policy
       - volatile-lru
       - --requirepass
-      - "${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}"
+      - "${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}"
     ports:
       # 宿主端口可用 REDIS_HOST_PORT 覆盖（默认 6380）；被其它项目占用时改这个变量即可
       - "${REDIS_HOST_PORT:-6380}:6379"
@@ -51,8 +51,8 @@ services:
     image: redis:7.2
     container_name: ticket-agent-redis
     environment:
-      # 密码走环境变量；默认值仅用于本机开发，生产请覆盖
-      AGENT_REDIS_PASSWORD: "${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}"
+      # 密码必须显式注入，缺失时拒绝启动
+      AGENT_REDIS_PASSWORD: "${AGENT_REDIS_PASSWORD:?请设置 AGENT_REDIS_PASSWORD}"
     command:
       - redis-server
       - --appendonly
@@ -64,7 +64,7 @@ services:
       - noeviction
       # 访问密码（compose 在解析时做变量插值，与 environment 中的值同源）
       - --requirepass
-      - "${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}"
+      - "${AGENT_REDIS_PASSWORD:?请设置 AGENT_REDIS_PASSWORD}"
     ports:
       - "6381:6379"
     volumes:

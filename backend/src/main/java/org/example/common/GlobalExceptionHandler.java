@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -43,6 +44,20 @@ public class GlobalExceptionHandler {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Result.error(401, "未登录或令牌无效"));
         }
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Result.error(403, "无权限执行该操作"));
+    }
+
+    /**
+     * 请求体无法解析（JSON 格式错误 / 字段类型不匹配）→ 400。
+     *
+     * 为什么不记录异常的 message：Spring / Jackson 的解析异常里常带**原始请求体片段**
+     * （形如 {@code at [Source: (String)"{...}"]}）。登录与改密请求的明文口令会因此
+     * 被写进后端日志文件，与「审计日志记录口令」是同一类泄露。
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Result<Void> handleUnreadable(HttpMessageNotReadableException e) {
+        log.warn("请求体解析失败（{}），不记录原始内容以避免敏感值进日志", e.getClass().getSimpleName());
+        return Result.error(400, "请求体格式错误");
     }
 
     /** 参数校验失败（@Valid 触发）→ 400 + 具体字段提示 */

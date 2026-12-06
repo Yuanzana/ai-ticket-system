@@ -10,8 +10,8 @@ AI 分析任务消费者（Redis Stream）。
 3. XREADGROUP 读取新任务 → 回调后端置 RUNNING → run_agent → 回调 DONE；
 4. 执行失败回调 RETRY：重试计数（ai_attempt）与重新投递全部由后端编排，
    Worker 不再自行 xadd 新消息，避免两套 attempt 互相不同步；
-5. 回调本身失败（后端不可用）只记日志：工单会停在 RUNNING，
-   由后端 AnalyzeRecoveryJob 按 running-stuck-seconds 兜底重新投递。
+5. 最终回调（DONE / RETRY）失败时不 XACK，保留在 Pending List，
+   由 XAUTOCLAIM 接管；后端 AnalyzeRecoveryJob 只负责把超时 RUNNING 退回 QUEUED。
 
 鉴权：回调后端 /internal/** 携带 X-Internal-Token（与后端 app.internal-token 一致）。
 
@@ -45,6 +45,26 @@ _session = requests.Session()
 TASKS = Counter("ai_tasks_total", "AI 分析任务处理结果", ["status"])
 DURATION = Histogram("ai_task_duration_seconds", "AI 分析任务耗时（秒）",
                      buckets=(1, 2, 5, 10, 20, 30, 60, 120))
+
+
+def _safe_error(e: BaseException) -> str:
+    """把内部异常折叠成可以安全展示给终端用户的文案。
+
+    为什么不能直接用 str(e)：Worker 的异常来自 LLM 客户端 / Milvus / HTTP 调用，
+    原文常含 URL、主机名、端口甚至密钥片段；而这个字符串会经 /internal/ticket/{id}/ai-result
+    落到 ticket.ai_error，再由详情页原样展示给提交人。
+    因此这里只给固定文案，完整堆栈进日志（调用方已 logger.exception）。
+    """
+    name = type(e).__name__.lower()
+    if isinstance(e, TimeoutError) or "timeout" in name:
+        return "AI 分析超时，请稍后重新分析"
+    if isinstance(e, (ConnectionError, OSError)) or "connection" in name:
+        return "AI 依赖服务连接失败，请稍后重新分析"
+    if "ratelimit" in name or "429" in str(e)[:32]:
+        return "AI 服务繁忙，请稍后重新分析"
+    if "auth" in name or "permission" in name:
+        return "AI 服务鉴权失败，请联系管理员"
+    return "AI 分析失败，请稍后重新分析"
 
 
 def _report(ticket_id: int, payload: dict) -> bool:
@@ -92,11 +112,12 @@ def _handle(client, message_id: str, fields: dict) -> None:
 
     set_trace_id(f"ai-{ticket_id}-{attempt}")
     started = time.time()
+    final_reported = False
     _report(ticket_id, {"status": "RUNNING", "attempt": attempt})
     try:
         result = run_agent(ticket_id, fields.get("title", ""), fields.get("description", ""),
                            fields.get("faultType") or None)
-        _report(ticket_id, {
+        final_reported = _report(ticket_id, {
             "status": "DONE",
             "faultType": result.get("faultType"),
             "suggestion": result.get("suggestion"),
@@ -108,12 +129,20 @@ def _handle(client, message_id: str, fields: dict) -> None:
     except Exception as e:
         logger.exception("工单 %s 分析失败", ticket_id)
         TASKS.labels("RETRY").inc()
-        # 交由后端决定：未达上限则重新投递（attempt+1），达到上限置 FAILED
-        _report(ticket_id, {"status": "RETRY", "error": str(e)[:400], "attempt": attempt})
+        # 交由后端决定：未达上限则重新投递（attempt+1），达到上限置 FAILED。
+        # error 只给用户可读的安全文案，异常原文留在上面的日志里。
+        final_reported = _report(ticket_id, {"status": "RETRY", "error": _safe_error(e), "attempt": attempt})
     finally:
         DURATION.observe(time.time() - started)
-        client.xack(stream, group, message_id)
-        set_trace_id(None)
+        try:
+            if (final_reported):
+                client.xack(stream, group, message_id)
+            else:
+                # 最终回调失败时保留 Pending 消息，交给 XAUTOCLAIM 重试；
+                # 提前 XACK 会让补偿任务永远等不到一条可接管的消息。
+                logger.warning("工单 %s 最终回调失败，保留消息等待接管 id=%s", ticket_id, message_id)
+        finally:
+            set_trace_id(None)
 
 
 def _consume_claimed(client, consumer: str) -> int:

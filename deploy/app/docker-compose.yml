@@ -51,8 +51,8 @@ services:
       - ../../agent/.env
     environment:
       AGENT_HOST: 0.0.0.0
-      REDIS_URL: redis://:${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}@host.docker.internal:${REDIS_PORT:-6380}/0
-      AGENT_REDIS_URL: redis://:${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}@host.docker.internal:6381/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}@host.docker.internal:${REDIS_PORT:-6380}/0
+      AGENT_REDIS_URL: redis://:${AGENT_REDIS_PASSWORD:?请设置 AGENT_REDIS_PASSWORD}@host.docker.internal:6381/0
       MILVUS_URI: http://host.docker.internal:19530
       BACKEND_BASE_URL: http://backend:8080
     volumes:
@@ -71,8 +71,8 @@ services:
     env_file:
       - ../../agent/.env
     environment:
-      REDIS_URL: redis://:${REDIS_PASSWORD:-REDACTED-ROTATED-SECRET}@host.docker.internal:${REDIS_PORT:-6380}/0
-      AGENT_REDIS_URL: redis://:${AGENT_REDIS_PASSWORD:-5172dacd3a6689c3905cc69763a45400}@host.docker.internal:6381/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}@host.docker.internal:${REDIS_PORT:-6380}/0
+      AGENT_REDIS_URL: redis://:${AGENT_REDIS_PASSWORD:?请设置 AGENT_REDIS_PASSWORD}@host.docker.internal:6381/0
       MILVUS_URI: http://host.docker.internal:19530
       BACKEND_BASE_URL: http://backend:8080
     volumes:

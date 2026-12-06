@@ -67,7 +67,6 @@
           <div class="ticket-card__meta num">#{{ row.id }} · {{ formatDateTime(row.createTime) }}</div>
           <div class="ticket-card__tags">
             <StatusTag :type="statusTagType(row.status)">{{ statusLabel[row.status] || row.status }}</StatusTag>
-            <StatusTag :type="aiTagType(row.aiStatus)">{{ aiStatusLabel[row.aiStatus] || row.aiStatus || '未分析' }}</StatusTag>
             <StatusTag :type="priorityTagType(row.priority)">{{ priorityLabel[row.priority] || row.priority }}</StatusTag>
             <span v-if="row.faultType" class="kind-tag">{{ faultTypeLabel[row.faultType] || row.faultType }}</span>
           </div>
@@ -129,11 +128,6 @@
             <StatusTag :type="statusTagType(row.status)">{{ statusLabel[row.status] || row.status }}</StatusTag>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isNarrow" label="AI 分析" width="100">
-          <template #default="{ row }">
-            <StatusTag :type="aiTagType(row.aiStatus)">{{ aiStatusLabel[row.aiStatus] || row.aiStatus || '未分析' }}</StatusTag>
-          </template>
-        </el-table-column>
         <el-table-column label="操作" width="88" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/ticket/${row.id}`)">详情</el-button>
@@ -184,9 +178,9 @@ const page = ref(1)
 const size = ref(10)
 const loading = ref(false)
 
-// 窄屏（<1100）只保留关键列：类型与 AI 分析让位，避免固定操作列盖住「状态」
+// 窄屏（<1100）只保留关键列：类型列让位，避免固定操作列盖住「状态」
 const isNarrow = useNarrow(1100)
-// 手机（<768）整表换成卡片列表：7 列在 390px 宽下必然溢出，横向滚动查工单几乎不可用
+// 手机（<768）整表换成卡片列表：管理员 6 列 / 员工 5 列在 390px 宽下必然溢出，横向滚动查工单几乎不可用
 const isPhone = useNarrow(768)
 
 
@@ -227,16 +221,6 @@ const faultTypeLabel = {
   other: '其他'
 }
 
-// AI 分析状态：与详情页保持同一套文案与色义
-const aiStatusLabel = {
-  NONE: '未分析',
-  QUEUED: '排队中',
-  RUNNING: '分析中',
-  DONE: '已完成',
-  FAILED: '失败',
-  SKIPPED: '已跳过'
-}
-
 // 优先级（第一阶段）：与 SLA 时限对应，紧急用错误色、低用中性色
 const priorityLabel = { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' }
 const priorityTagType = (p) => ({ URGENT: 'error', HIGH: 'warning', MEDIUM: 'info', LOW: 'default' }[p] || 'default')
@@ -248,15 +232,6 @@ const statusTagType = (status) => ({
   RESOLVED: 'success',
   CLOSED: 'default'
 }[status] || 'default')
-
-const aiTagType = (aiStatus) => ({
-  DONE: 'success',
-  RUNNING: 'info',
-  QUEUED: 'warning',
-  FAILED: 'error',
-  SKIPPED: 'default',
-  NONE: 'default'
-}[aiStatus] || 'default')
 
 // 加载列表 —— dateRange 拆为 dateFrom / dateTo
 const load = async () => {
