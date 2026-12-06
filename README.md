@@ -10,7 +10,6 @@ Vue3 前端 + SpringBoot 后端 + FastAPI Agent（LangChain + Milvus）完整闭
 | `deploy/` | `redis/`、`nginx/`、`observability/` 三组容器编排 |
 | `db/` | 建表脚本与 Flyway 迁移说明（**唯一 schema 来源是 Flyway**：`db/migration/V1~V6`；`db/ticket_agent_init.sql` 只是「不启动后端也要先有账号」的可选捷径，不要与 Flyway 混用） |
 | `scripts/final-acceptance.ps1` | 全链路验收脚本（安全 / 权限 / 幂等 / 乐观锁 / 异步分析） |
-| `架构评审与优化清单.md` | 架构评审（A–J 共 82 项）与本次改造对照 |
 
 ## 端口一览
 

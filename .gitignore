@@ -46,3 +46,10 @@ backend/data/
 data/
 # ---- Nginx TLS 私钥 ----
 deploy/nginx/certs/
+
+# ---- 内部评审与学位材料（仅本地保留，不入库）----
+/交付评审报告.md
+/代码评审报告_*.md
+/架构评审与优化清单.md
+/改造落地清单.md
+/开题报告书_*.docx

@@ -6,8 +6,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -28,15 +32,20 @@ public class SecretGuard {
 
     private static final Logger log = LoggerFactory.getLogger(SecretGuard.class);
 
-    /** key = 配置项名（日志用），value = 仓库里的开发默认值 */
+    /**
+     * key = 配置项名（日志用），value = 仓库历史里出现过的开发默认值的 SHA-256 摘要
+     *
+     * 说明：这里只保存摘要而非明文，避免本文件本身成为密钥泄露源（仓库转为公开后尤其重要）。
+     * 校验时对运行期实际值取 SHA-256 再比对，识别能力与存明文时完全一致。
+     */
     private static final Set<String> DEV_JWT_SECRETS =
-            Set.of("REDACTED-ROTATED-SECRET");
+            Set.of("43b8eaaedfbb757c1e91a8f215040abc33b915cae053705275c64e4ed510a469");
     private static final Set<String> DEV_INTERNAL_TOKENS =
-            Set.of("REDACTED-ROTATED-SECRET");
+            Set.of("996084ef9874dbdbd698a5a0d6eccdf65c3d604cf59b65039b08ef6acf947a8c");
     private static final Set<String> DEV_DB_PASSWORDS =
-            Set.of("change-me");
+            Set.of("6bbe0eff09ab4148f518ba61cab090f911349f10b9de98d28e20d457378127ea");
     private static final Set<String> DEV_REDIS_PASSWORDS =
-            Set.of("REDACTED-ROTATED-SECRET");
+            Set.of("3220ea0d04d0e5244f8de2081007cee85e2b2fa3b10a3ce8cab10634666e473a");
 
     /**
      * 弱口令字典：原先的体检只能拦「与仓库公开值完全相同」的情况，
@@ -71,22 +80,22 @@ public class SecretGuard {
     @PostConstruct
     public void check() {
         List<String> weak = new ArrayList<>();
-        if (DEV_JWT_SECRETS.contains(trim(jwtSecret))) {
+        if (DEV_JWT_SECRETS.contains(sha256(jwtSecret))) {
             weak.add("sa-token.jwt-secret-key（JWT_SECRET，与仓库公开值相同）");
         } else if (isWeakSigningSecret(jwtSecret)) {
             weak.add("sa-token.jwt-secret-key（JWT_SECRET，弱密钥）");
         }
-        if (DEV_INTERNAL_TOKENS.contains(trim(internalToken))) {
+        if (DEV_INTERNAL_TOKENS.contains(sha256(internalToken))) {
             weak.add("app.internal-token（INTERNAL_TOKEN，与仓库公开值相同）");
         } else if (isWeakSigningSecret(internalToken)) {
             weak.add("app.internal-token（INTERNAL_TOKEN，弱密钥）");
         }
-        if (DEV_DB_PASSWORDS.contains(trim(dbPassword))) {
+        if (DEV_DB_PASSWORDS.contains(sha256(dbPassword))) {
             weak.add("spring.datasource.password（DB_PASSWORD，与仓库公开值相同）");
         } else if (isWeakPassword(dbPassword)) {
             weak.add("spring.datasource.password（DB_PASSWORD，弱口令）");
         }
-        if (DEV_REDIS_PASSWORDS.contains(trim(redisPassword))) {
+        if (DEV_REDIS_PASSWORDS.contains(sha256(redisPassword))) {
             weak.add("spring.data.redis.password（REDIS_PASSWORD，与仓库公开值相同）");
         } else if (isWeakPassword(redisPassword)) {
             weak.add("spring.data.redis.password（REDIS_PASSWORD，弱口令）");
@@ -131,6 +140,21 @@ public class SecretGuard {
         return Arrays.stream(profiles.split(","))
                 .map(p -> p.trim().toLowerCase(Locale.ROOT))
                 .anyMatch(p -> "dev".equals(p) || "local".equals(p));
+    }
+
+    /** 运行期密钥值取 SHA-256 十六进制摘要，用于与上面保存的摘要比对；空值返回空串。 */
+    private static String sha256(String value) {
+        String v = trim(value);
+        if (v.isEmpty()) {
+            return "";
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(v.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            // SHA-256 是 JDK 必备算法，走到这里说明运行环境异常
+            throw new IllegalStateException("SHA-256 不可用，无法完成密钥体检", e);
+        }
     }
 
     private static String trim(String value) {
